@@ -698,6 +698,7 @@ python3 pst_to_index.py raw_pst/MV_Morning_Catherine_2026.pst ./MV_Morning_Cathe
       linkedFiles: new Map(), // filename or rel_path -> File
       notebookUrl: "",
       activeAttachment: null,
+      activeAttachmentMsg: null,
       drive: {
         token: null,
         clientId: "",
@@ -705,7 +706,9 @@ python3 pst_to_index.py raw_pst/MV_Morning_Catherine_2026.pst ./MV_Morning_Cathe
         tokenClient: null,
         archives: [],
         activeArchiveParentId: null,
-        attachFileMap: new Map() // rel_path/filename -> Drive file id
+        attachFileMap: new Map(), // scoped key -> Drive file id
+        attFolderIdByParent: new Map(), // driveParentId -> attachments folder id
+        attSubFolderCache: new Map() // attFolderId::subName -> subfolder id
       }
     };
 
@@ -1099,15 +1102,124 @@ python3 pst_to_index.py raw_pst/MV_Morning_Catherine_2026.pst ./MV_Morning_Cathe
       lucide.createIcons({ nodes: [container] });
     }
 
+    function ensureFileExtension(name, mime) {
+      const clean = String(name || "attachment").trim() || "attachment";
+      // Check if name already has a short plausible extension (1-5 chars)
+      if (/\.[a-zA-Z0-9]{1,5}$/.test(clean)) return clean;
+      const m = String(mime || "").toLowerCase();
+      const map = {
+        "application/pdf": ".pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+        "application/msword": ".doc",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+        "application/vnd.ms-excel": ".xls",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+        "application/vnd.ms-powerpoint": ".ppt",
+        "text/csv": ".csv",
+        "text/plain": ".txt",
+        "text/html": ".html",
+        "image/jpeg": ".jpg",
+        "image/png": ".png",
+        "image/gif": ".gif",
+        "image/webp": ".webp",
+        "application/zip": ".zip",
+        "application/x-zip-compressed": ".zip",
+        "message/rfc822": ".eml"
+      };
+      return clean + (map[m] || "");
+    }
+
+    function driveEscapeQueryValue(val) {
+      return String(val || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    }
+
+    function getArchiveDriveParentId(msg) {
+      if (msg && msg._archiveId) {
+        const arc = state.archives.find(a => a.id === msg._archiveId);
+        if (arc && arc.driveParentId) return arc.driveParentId;
+      }
+      return state.drive.activeArchiveParentId || null;
+    }
+
+    async function ensureArchiveAttFolderId(parentId) {
+      if (!parentId || !state.drive.token) return null;
+      if (state.drive.attFolderIdByParent.has(parentId)) {
+        return state.drive.attFolderIdByParent.get(parentId);
+      }
+      const q = encodeURIComponent(`'${parentId}' in parents and name = 'attachments' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
+      const res = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=5`);
+      const attFolder = (res.files || [])[0];
+      const id = attFolder ? attFolder.id : null;
+      if (id) state.drive.attFolderIdByParent.set(parentId, id);
+      return id;
+    }
+
+    async function resolveDriveAttachmentFileId(msg, att) {
+      if (!state.drive.token || !att) return null;
+      const parentId = getArchiveDriveParentId(msg);
+      const relPath = String(att.rel_path || "").replace(/^\.\//, "");
+      const scopedKey = `${parentId || "any"}::${relPath || att.name}`.toLowerCase();
+      if (state.drive.attachFileMap.has(scopedKey)) {
+        return state.drive.attachFileMap.get(scopedKey);
+      }
+
+      // Direct on-demand lookup inside this archive's attachments/<msg-folder>/
+      if (parentId) {
+        const attFolderId = await ensureArchiveAttFolderId(parentId);
+        if (attFolderId) {
+          const parts = relPath.split("/").filter(Boolean);
+          // Expected format: attachments/msg-00226/filename
+          const subName = parts.length >= 3 && parts[0].toLowerCase() === "attachments"
+            ? parts[1]
+            : (msg && msg.id ? String(msg.id) : null);
+          const targetName = parts.length >= 3 ? parts.slice(2).join("/") : String(att.name || "");
+
+          if (subName) {
+            const subKey = `${attFolderId}::${subName}`.toLowerCase();
+            let subId = state.drive.attSubFolderCache.get(subKey);
+            if (!subId) {
+              const qSub = encodeURIComponent(`'${attFolderId}' in parents and name = '${driveEscapeQueryValue(subName)}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
+              const subData = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?q=${qSub}&fields=files(id,name)&pageSize=10`);
+              subId = (subData.files && subData.files[0]) ? subData.files[0].id : null;
+              if (subId) state.drive.attSubFolderCache.set(subKey, subId);
+            }
+            if (subId) {
+              const qF = encodeURIComponent(`'${subId}' in parents and trashed = false`);
+              const fData = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?q=${qF}&fields=files(id,name,mimeType,size)&pageSize=100`);
+              const files = fData.files || [];
+              const wantA = targetName.toLowerCase();
+              const wantB = String(att.name || "").toLowerCase();
+              const wantTrim = wantB.replace(/\s+/g, " ").trim();
+              let hit = files.find(f => f.name.toLowerCase() === wantA || f.name.toLowerCase() === wantB)
+                || files.find(f => f.name.toLowerCase().replace(/\s+/g, " ").trim() === wantTrim)
+                || files.find(f => f.name.toLowerCase().startsWith(wantTrim.slice(0, 18)) && wantTrim.length >= 6);
+              if (!hit && files.length === 1) hit = files[0];
+              if (hit) {
+                state.drive.attachFileMap.set(scopedKey, hit.id);
+                return hit.id;
+              }
+            }
+          }
+        }
+      }
+
+      // Fallback to any previously indexed key
+      return state.drive.attachFileMap.get(relPath.toLowerCase())
+        || state.drive.attachFileMap.get(String(att.name || "").toLowerCase())
+        || null;
+    }
+
     function openAttachmentModal(msg, idx) {
       const att = (msg.attachments || [])[idx];
       if (!att) return;
       state.activeAttachment = att;
+      state.activeAttachmentMsg = msg;
       const linkedFile = findLinkedFile(att);
 
       document.getElementById("attachModalTitle").textContent = att.name;
-      document.getElementById("attachModalMeta").textContent =
-        `${formatBytes(att.size)} · ${att.mime || "application/octet-stream"}${linkedFile ? " · 로컬 파일 연결됨" : " · 메타데이터/미리보기"}`;
+      const metaEl = document.getElementById("attachModalMeta");
+      metaEl.textContent =
+        `${formatBytes(att.size)} · ${att.mime || "application/octet-stream"}${linkedFile ? " · 로컬 파일 연결됨" : (state.drive.token ? " · Google Drive 확인 중..." : " · 메타데이터/미리보기")}`;
 
       const bodyEl = document.getElementById("attachModalBody");
       if (linkedFile && linkedFile.type.startsWith("image/")) {
@@ -1120,12 +1232,55 @@ python3 pst_to_index.py raw_pst/MV_Morning_Catherine_2026.pst ./MV_Morning_Cathe
         });
       } else if (att.preview) {
         bodyEl.innerHTML = `<pre class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs leading-relaxed whitespace-pre-wrap border border-slate-200 dark:border-slate-700">${escapeHtml(att.preview)}</pre>`;
+      } else if (state.drive.token) {
+        bodyEl.innerHTML = `
+          <div class="py-8 text-center text-slate-500 dark:text-slate-400 space-y-2">
+            <i data-lucide="loader-circle" class="w-8 h-8 mx-auto opacity-70 animate-spin"></i>
+            <p class="text-sm font-medium text-slate-700 dark:text-slate-200">Google Drive에서 원본 첨부파일 확인 중...</p>
+            ${att.rel_path ? `<p class="text-[11px] text-slate-400 font-mono">${escapeHtml(att.rel_path)}</p>` : ""}
+          </div>`;
+        lucide.createIcons({ nodes: [bodyEl] });
+        resolveDriveAttachmentFileId(msg, att).then(fid => {
+          if (state.activeAttachment !== att) return;
+          if (fid) {
+            metaEl.textContent = `${formatBytes(att.size)} · ${att.mime || "application/octet-stream"} · Google Drive 원본 연결됨`;
+            const saveName = ensureFileExtension(att.name, att.mime);
+            bodyEl.innerHTML = `
+              <div class="py-8 text-center text-slate-500 dark:text-slate-400 space-y-2">
+                <i data-lucide="file-check-2" class="w-10 h-10 mx-auto text-emerald-500"></i>
+                <p class="text-sm font-semibold text-slate-800 dark:text-slate-100">Google Drive 원본 파일이 준비되었습니다.</p>
+                <p class="text-xs">아래 <strong>다운로드</strong> 버튼을 누르면 바로 저장됩니다.${saveName !== att.name ? `<br/>저장 파일명: <code>${escapeHtml(saveName)}</code>` : ""}</p>
+                ${att.rel_path ? `<p class="text-[11px] text-slate-400 font-mono">${escapeHtml(att.rel_path)}</p>` : ""}
+              </div>`;
+            lucide.createIcons({ nodes: [bodyEl] });
+          } else {
+            metaEl.textContent = `${formatBytes(att.size)} · ${att.mime || "application/octet-stream"} · 메타데이터/미리보기`;
+            bodyEl.innerHTML = `
+              <div class="py-8 text-center text-slate-500 dark:text-slate-400 space-y-2">
+                <i data-lucide="file" class="w-10 h-10 mx-auto opacity-50"></i>
+                <p class="text-sm font-medium text-slate-700 dark:text-slate-200">Drive 첨부 폴더에서 파일을 찾지 못했습니다.</p>
+                <p class="text-xs">Colab에서 추출된 <code>attachments</code> 폴더에 해당 파일이 있는지 확인하거나, 상단 <strong>첨부 연결</strong> 버튼을 이용해 주세요.</p>
+                ${att.rel_path ? `<p class="text-[11px] text-slate-400 font-mono">${escapeHtml(att.rel_path)}</p>` : ""}
+              </div>`;
+            lucide.createIcons({ nodes: [bodyEl] });
+          }
+        }).catch(() => {
+          if (state.activeAttachment !== att) return;
+          metaEl.textContent = `${formatBytes(att.size)} · ${att.mime || "application/octet-stream"} · Drive 확인 실패`;
+          bodyEl.innerHTML = `
+            <div class="py-8 text-center text-slate-500 dark:text-slate-400 space-y-2">
+              <i data-lucide="alert-circle" class="w-10 h-10 mx-auto text-amber-500"></i>
+              <p class="text-sm font-medium text-slate-700 dark:text-slate-200">Google Drive 연결이 만료되었거나 확인에 실패했습니다.</p>
+              <p class="text-xs">상단 <strong>Drive</strong> 버튼에서 다시 로그인한 뒤 시도해 주세요.</p>
+            </div>`;
+          lucide.createIcons({ nodes: [bodyEl] });
+        });
       } else {
         bodyEl.innerHTML = `
           <div class="py-8 text-center text-slate-500 dark:text-slate-400 space-y-2">
             <i data-lucide="file" class="w-10 h-10 mx-auto opacity-50"></i>
             <p class="text-sm font-medium text-slate-700 dark:text-slate-200">연결된 원본 첨부파일이 없습니다.</p>
-            <p class="text-xs">상단의 <strong>첨부 연결</strong> 버튼으로 추출된 <code>attachments</code> 폴더 안의 파일을 선택하면 바로 미리보기 및 다운로드할 수 있습니다.</p>
+            <p class="text-xs">상단의 <strong>Drive</strong> 또는 <strong>첨부 연결</strong> 버튼으로 연결하면 바로 다운로드할 수 있습니다.</p>
             ${att.rel_path ? `<p class="text-[11px] text-slate-400 font-mono">${escapeHtml(att.rel_path)}</p>` : ""}
           </div>`;
         lucide.createIcons({ nodes: [bodyEl] });
@@ -1134,47 +1289,54 @@ python3 pst_to_index.py raw_pst/MV_Morning_Catherine_2026.pst ./MV_Morning_Cathe
       document.getElementById("attachModal").classList.remove("hidden");
     }
 
-    function downloadActiveAttachment() {
+    async function downloadActiveAttachment() {
       const att = state.activeAttachment;
+      const msg = state.activeAttachmentMsg;
       if (!att) return;
+      const saveName = ensureFileExtension(att.name, att.mime);
       const linked = findLinkedFile(att);
       if (linked) {
         const url = URL.createObjectURL(linked);
         const a = document.createElement("a");
         a.href = url;
-        a.download = att.name;
+        a.download = saveName;
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showToast(`${att.name} 다운로드를 시작했습니다.`);
+        showToast(`${saveName} 다운로드를 시작했습니다.`);
       } else if (att.preview) {
         const blob = new Blob([att.preview], { type: "text/plain;charset=utf-8" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `${att.name}.preview.txt`;
+        a.download = `${saveName}.preview.txt`;
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
         showToast("샘플 미리보기 텍스트를 저장했습니다.");
-      } else if (state.drive.token && state.drive.attachFileMap.size > 0) {
-        const fid = state.drive.attachFileMap.get((att.rel_path || "").toLowerCase()) || state.drive.attachFileMap.get((att.name || "").toLowerCase());
-        if (fid) {
-          showToast(`Drive에서 ${att.name} 내려받는 중...`);
-          driveFetchBlob(fid).then(blob => {
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = att.name;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-          }).catch(() => showToast("Drive 첨부파일 다운로드에 실패했습니다."));
-        } else {
-          showToast("Drive 첨부 폴더에서 파일을 찾지 못했습니다.");
+      } else if (state.drive.token) {
+        showToast(`Drive에서 ${saveName} 찾는 중...`);
+        try {
+          const fid = await resolveDriveAttachmentFileId(msg, att);
+          if (!fid) {
+            showToast("Drive 첨부 폴더에서 파일을 찾지 못했습니다.");
+            return;
+          }
+          showToast(`Drive에서 ${saveName} 내려받는 중...`);
+          const blob = await driveFetchBlob(fid);
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = saveName;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast(`${saveName} 다운로드를 시작했습니다.`);
+        } catch (err) {
+          showToast("Drive 첨부파일 다운로드에 실패했습니다. Drive를 다시 연결해 주세요.");
         }
       } else {
         showToast("원본 파일이 연결되어 있지 않습니다. Drive 연결 또는 '첨부 연결'을 해주세요.");
@@ -1613,26 +1775,10 @@ python3 pst_to_index.py raw_pst/MV_Morning_Catherine_2026.pst ./MV_Morning_Cathe
     }
 
     async function indexDriveAttachmentsFolder(parentId) {
+      // On-demand attachment lookup: only cache the archive's attachments/ folder ID (1 API call)
+      // so archives with >200 msg subfolders (e.g. msg-00226..msg-04000) resolve cleanly and fast.
       try {
-        const q = encodeURIComponent(`'${parentId}' in parents and name = 'attachments' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
-        const res = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`);
-        const attFolder = (res.files || [])[0];
-        if (!attFolder) return;
-
-        // List msg subfolders inside attachments/
-        const qSub = encodeURIComponent(`'${attFolder.id}' in parents and trashed = false`);
-        const subData = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?q=${qSub}&fields=files(id,name,mimeType)&pageSize=200`);
-        for (const sub of (subData.files || [])) {
-          if (sub.mimeType === "application/vnd.google-apps.folder") {
-            const qF = encodeURIComponent(`'${sub.id}' in parents and trashed = false`);
-            const fData = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?q=${qF}&fields=files(id,name)&pageSize=100`);
-            for (const f of (fData.files || [])) {
-              state.drive.attachFileMap.set(`attachments/${sub.name}/${f.name}`.toLowerCase(), f.id);
-              state.drive.attachFileMap.set(f.name.toLowerCase(), f.id);
-            }
-          }
-        }
-        renderSidebar();
+        await ensureArchiveAttFolderId(parentId);
       } catch (_) {}
     }
 
