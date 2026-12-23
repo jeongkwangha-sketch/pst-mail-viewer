@@ -1,0 +1,1897 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f2744" />
+  <title>선박 PST 메일 아카이브 뷰어</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'Apple SD Gothic Neo', 'Noto Sans KR', 'sans-serif'] },
+          colors: {
+            navy: {
+              50: '#f0f4f9',
+              100: '#dce6f2',
+              200: '#bfd1e6',
+              600: '#244b78',
+              700: '#1b3a5f',
+              800: '#142c4a',
+              900: '#0f2744',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { height: 100%; margin: 0; overflow: hidden; }
+    .scroll-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+    .scroll-thin::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.35); border-radius: 999px; }
+    .scroll-thin::-webkit-scrollbar-track { background: transparent; }
+    .msg-body { white-space: pre-wrap; word-break: break-word; line-height: 1.65; }
+    mark.hl { background-color: #fef08a; color: #1e293b; padding: 0 2px; border-radius: 3px; }
+    .dark mark.hl { background-color: #ca8a04; color: #ffffff; }
+    .mobile-safe-pb { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 font-sans antialiased">
+
+  <!-- Hidden file inputs -->
+  <input id="inputIndexFile" type="file" accept=".json,application/json" multiple class="hidden" />
+  <input id="inputAttachFiles" type="file" multiple class="hidden" />
+
+  <div id="app" class="h-full flex flex-col">
+    <!-- Top Header -->
+    <header class="shrink-0 h-14 px-3 md:px-4 bg-navy-900 text-white flex items-center justify-between gap-2 shadow-sm z-20">
+      <div class="flex items-center gap-2 min-w-0">
+        <button id="btnMobileMenu" type="button" class="md:hidden p-2 -ml-1 rounded-lg hover:bg-white/10 active:bg-white/20" aria-label="폴더 메뉴">
+          <i data-lucide="menu" class="w-5 h-5"></i>
+        </button>
+        <div class="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-300/30 flex items-center justify-center shrink-0">
+          <i data-lucide="mail-search" class="w-4 h-4 text-sky-200"></i>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm md:text-base font-semibold truncate">PST 메일 아카이브</h1>
+            <span id="archiveBadge" class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-sky-500/25 text-sky-100 border border-sky-400/30 truncate max-w-[180px]">샘플 데이터</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btnNotebookLM" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition" title="NotebookLM 연동 및 내보내기">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">NotebookLM</span>
+        </button>
+        <button id="btnDriveConnect" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white transition" title="Google Drive 직접 연결">
+          <i data-lucide="hard-drive" class="w-3.5 h-3.5"></i>
+          <span id="driveBtnLabel" class="hidden sm:inline">Drive 연결</span>
+          <span class="sm:hidden">Drive</span>
+        </button>
+        <button id="btnImportJson" type="button" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sky-500 hover:bg-sky-400 text-white transition" title="변환된 index.json 불러오기">
+          <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">인덱스 불러오기</span>
+          <span class="sm:hidden">JSON</span>
+        </button>
+        <button id="btnLoadAttachments" type="button" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/20 text-white transition" title="추출된 첨부파일 폴더 연결">
+          <i data-lucide="paperclip" class="w-3.5 h-3.5"></i>
+          <span>첨부 연결</span>
+        </button>
+        <button id="btnGuide" type="button" class="p-2 rounded-lg hover:bg-white/10 text-slate-200 hover:text-white transition" title="Drive 연동 및 변환 가이드" aria-label="가이드">
+          <i data-lucide="help-circle" class="w-4 h-4"></i>
+        </button>
+        <button id="btnTheme" type="button" class="p-2 rounded-lg hover:bg-white/10 text-slate-200 hover:text-white transition" title="다크 모드 전환" aria-label="테마 전환">
+          <i data-lucide="moon" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- Search & Filter Bar -->
+    <div class="shrink-0 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 md:px-4 py-2.5 z-10">
+      <div class="flex flex-wrap md:flex-nowrap items-center gap-2">
+        <div class="relative flex-1 min-w-[200px]">
+          <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+          <input id="searchInput" type="search" placeholder="제목, 보낸 사람, 본문, 첨부파일 검색..." class="w-full pl-9 pr-8 py-2 text-sm rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-navy-600 focus:bg-white dark:focus:bg-slate-900 focus:outline-none transition" />
+          <button id="btnClearSearch" type="button" class="hidden absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200" aria-label="검색 지우기">
+            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
+          <select id="senderFilter" class="text-xs px-2.5 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none max-w-[155px] truncate" aria-label="발신자 필터">
+            <option value="">모든 발신자</option>
+          </select>
+          <select id="sortSelect" class="text-xs px-2.5 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:outline-none" aria-label="정렬">
+            <option value="newest">최신순</option>
+            <option value="oldest">오래된순</option>
+            <option value="attachments">첨부 우선</option>
+          </select>
+          <button id="btnToggleAttachOnly" type="button" class="inline-flex items-center gap-1 text-xs px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition whitespace-nowrap" aria-pressed="false">
+            <i data-lucide="paperclip" class="w-3.5 h-3.5"></i>
+            <span>첨부만</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main 3-pane Workspace -->
+    <div class="flex-1 min-h-0 flex relative overflow-hidden">
+
+      <!-- Mobile Sidebar Backdrop -->
+      <div id="sidebarBackdrop" class="hidden md:hidden fixed inset-0 bg-slate-900/40 backdrop-blur-[1px] z-30"></div>
+
+      <!-- Left Sidebar: Folders & Archive Summary -->
+      <aside id="sidebar" class="fixed md:static inset-y-0 left-0 z-40 w-64 md:w-56 lg:w-60 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col transform -translate-x-full md:translate-x-0 transition-transform duration-200 ease-out">
+        <div class="md:hidden h-14 px-4 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+          <span class="font-semibold text-sm">보관함 및 폴더</span>
+          <button id="btnCloseSidebar" type="button" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="닫기">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto scroll-thin p-3 space-y-5">
+          <div>
+            <div class="px-2.5 mb-1.5 flex items-center justify-between">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">선박 · 보관함 선택</p>
+              <button id="btnToggleAllArchives" type="button" class="text-[10px] font-medium text-sky-600 dark:text-sky-400 hover:underline">전체</button>
+            </div>
+            <div id="vesselFilterBar" class="flex flex-wrap gap-1 px-1 mb-2"></div>
+            <div id="archiveChecklist" class="space-y-1"></div>
+          </div>
+
+          <div class="pt-3 border-t border-slate-200 dark:border-slate-800">
+            <p class="px-2.5 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">스마트 보기</p>
+            <nav id="smartNav" class="space-y-0.5"></nav>
+          </div>
+
+          <div>
+            <p class="px-2.5 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">PST 폴더</p>
+            <nav id="folderNav" class="space-y-0.5"></nav>
+          </div>
+
+          <div class="pt-3 border-t border-slate-200 dark:border-slate-800">
+            <div class="px-2.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 space-y-1.5 text-xs">
+              <div class="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                <span>원본 파일</span>
+                <span id="statPstName" class="font-medium text-slate-800 dark:text-slate-200 truncate max-w-[115px]">-</span>
+              </div>
+              <div class="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                <span>전체 메일</span>
+                <span id="statTotalCount" class="font-semibold text-slate-800 dark:text-slate-100">0</span>
+              </div>
+              <div class="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                <span>첨부 포함</span>
+                <span id="statAttachCount" class="font-semibold text-slate-800 dark:text-slate-100">0</span>
+              </div>
+              <div class="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                <span>연결된 첨부</span>
+                <span id="statLinkedFiles" class="font-medium text-sky-600 dark:text-sky-400">0개</span>
+              </div>
+            </div>
+            <button id="btnMobileAttachBtn" type="button" class="sm:hidden mt-2 w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
+              <i data-lucide="paperclip" class="w-3.5 h-3.5"></i>
+              <span>추출된 첨부파일 연결</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Middle Pane: Message List -->
+      <section id="listPane" class="w-full md:w-[340px] lg:w-[380px] shrink-0 bg-white dark:bg-slate-900 md:border-r border-slate-200 dark:border-slate-800 flex flex-col min-h-0">
+        <div class="shrink-0 px-3.5 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span id="currentViewLabel" class="font-semibold text-slate-800 dark:text-slate-200 truncate">전체 메일</span>
+            <span id="resultCount" class="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-[11px] font-medium">0</span>
+          </div>
+          <span id="filterActiveTag" class="hidden text-[11px] text-sky-600 dark:text-sky-400 cursor-pointer hover:underline">필터 초기화</span>
+        </div>
+
+        <div id="messageList" class="flex-1 overflow-y-auto scroll-thin divide-y divide-slate-100 dark:divide-slate-800/80 mobile-safe-pb"></div>
+      </section>
+
+      <!-- Right Pane: Reading Pane (full screen overlay on mobile when selected) -->
+      <main id="detailPane" class="hidden md:flex flex-1 min-w-0 min-h-0 flex-col bg-slate-50 dark:bg-slate-950 absolute md:static inset-0 z-20">
+        <!-- Mobile Reading Top Bar -->
+        <div class="md:hidden shrink-0 h-12 px-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <button id="btnBackToList" type="button" class="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-sm font-medium text-navy-700 dark:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800">
+            <i data-lucide="chevron-left" class="w-5 h-5"></i>
+            <span>목록</span>
+          </button>
+          <div class="flex items-center gap-1">
+            <button id="btnMobileStar" type="button" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="별표">
+              <i data-lucide="star" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <div id="detailContent" class="flex-1 overflow-y-auto scroll-thin p-4 md:p-6 mobile-safe-pb"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Attachment Preview Modal -->
+  <div id="attachModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-3 md:p-6">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h3 id="attachModalTitle" class="text-sm font-semibold truncate">첨부파일</h3>
+          <p id="attachModalMeta" class="text-xs text-slate-500 dark:text-slate-400 mt-0.5"></p>
+        </div>
+        <button id="btnCloseAttachModal" type="button" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0" aria-label="닫기">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="attachModalBody" class="flex-1 overflow-y-auto scroll-thin p-4 text-sm"></div>
+      <div class="px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2 bg-slate-50 dark:bg-slate-900/50">
+        <button id="btnAttachDownload" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-navy-900 hover:bg-navy-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white transition">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span>다운로드</span>
+        </button>
+        <button id="btnAttachClose2" type="button" class="px-3.5 py-2 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 transition">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Setup Guide Modal -->
+  <div id="guideModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-3 md:p-6">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="text-sm font-semibold flex items-center gap-2">
+          <i data-lucide="folder-sync" class="w-4 h-4 text-sky-600 dark:text-sky-400"></i>
+          Google Drive · Mac · 갤럭시 S26 울트라 연동 가이드
+        </h3>
+        <button id="btnCloseGuide" type="button" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="닫기">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="flex-1 overflow-y-auto scroll-thin p-5 space-y-4 text-xs md:text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+        <div class="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/70 text-sky-900 dark:text-sky-200 text-xs">
+          현재 미리보기 화면은 <strong>샘플 데이터</strong>로 동작합니다. 함께 제공되는 <code>pst_archive_kit.zip</code>의 Python 변환 스크립트(<code>pst_to_index.py</code>)로 실제 <code>.pst</code> 파일을 변환한 뒤 상단의 <strong>인덱스 불러오기</strong>를 누르면 바로 검색할 수 있습니다.
+        </div>
+
+        <div>
+          <h4 class="font-semibold text-slate-900 dark:text-white mb-1.5">1. 권장 Google Drive 폴더 구조</h4>
+          <pre class="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] overflow-x-auto leading-relaxed">My Drive/
+└── Ship_Mail_Archive/
+    ├── raw_pst/                    # 원본 .pst 보관 (Outlook 종료 후 복사)
+    │   └── MV_Morning_Catherine_2026.pst
+    └── MV_Morning_Catherine_2026/  # 스크립트 변환 결과
+        ├── index.json              # 초경량 검색 인덱스
+        └── attachments/            # 추출된 첨부파일</pre>
+        </div>
+
+        <div>
+          <h4 class="font-semibold text-slate-900 dark:text-white mb-1.5">2. Mac에서 .pst → index.json 변환</h4>
+          <p class="mb-1.5">터미널에서 아래 명령으로 변환합니다. (최초 1회만 실행)</p>
+          <pre class="p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] overflow-x-auto">brew install libpst
+python3 pst_to_index.py raw_pst/MV_Morning_Catherine_2026.pst ./MV_Morning_Catherine_2026</pre>
+        </div>
+
+        <div>
+          <h4 class="font-semibold text-slate-900 dark:text-white mb-1.5">3. Mac &amp; 갤럭시 S26 울트라에서 앱처럼 쓰기</h4>
+          <ul class="list-disc pl-5 space-y-1 text-xs md:text-sm">
+            <li>이 HTML 파일(<code>index.html</code>)을 GitHub Pages에 올려두면 별도 설치 없이 Mac과 갤럭시 S26 울트라 모두에서 접속됩니다.</li>
+            <li>갤럭시 S26 울트라 Chrome에서 <strong>메뉴(⋮) → 홈 화면에 추가</strong>를 누르면 일반 메일 앱처럼 전체화면으로 실행됩니다.</li>
+            <li>Google Drive에서 <code>index.json</code>만 내려받아 불러오면 수 GB짜리 PST를 받지 않고도 본문·발신자·첨부 목록을 즉시 검색할 수 있습니다.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="px-5 py-3 border-t border-slate-200 dark:border-slate-800 flex justify-end">
+        <button id="btnResetSample" type="button" class="mr-auto text-xs font-medium text-slate-500 hover:text-navy-700 dark:hover:text-sky-400">샘플 데이터로 초기화</button>
+        <button id="btnGuideOk" type="button" class="px-4 py-2 rounded-lg text-xs font-medium bg-navy-900 hover:bg-navy-800 dark:bg-sky-600 text-white">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Google Drive Direct Integration Modal -->
+  <div id="driveModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-3 md:p-6">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-lg max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="text-sm font-semibold flex items-center gap-2">
+          <i data-lucide="hard-drive" class="w-4 h-4 text-emerald-600 dark:text-emerald-400"></i>
+          Google Drive 직접 연동
+        </h3>
+        <button id="btnCloseDriveModal" type="button" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="닫기">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto scroll-thin p-5 space-y-4 text-xs md:text-sm">
+        <div id="driveStatusBox" class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="driveStatusDot" class="w-2.5 h-2.5 rounded-full bg-slate-400 shrink-0"></span>
+            <span id="driveStatusText" class="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">연결되지 않음</span>
+          </div>
+          <button id="btnDriveDisconnect" type="button" class="hidden text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:underline shrink-0">연결 해제</button>
+        </div>
+
+        <div class="space-y-2.5">
+          <div>
+            <label for="driveClientIdInput" class="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">Google OAuth Client ID</label>
+            <input id="driveClientIdInput" type="text" placeholder="예: 123456789-xxxx.apps.googleusercontent.com" class="w-full px-3 py-2 text-xs rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:border-emerald-600 focus:outline-none" />
+          </div>
+          <div>
+            <label for="driveFolderInput" class="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1">보관함 폴더 이름 (선택)</label>
+            <input id="driveFolderInput" type="text" value="Ship_Mail_Archive" placeholder="Ship_Mail_Archive" class="w-full px-3 py-2 text-xs rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:border-emerald-600 focus:outline-none" />
+          </div>
+          <button id="btnDriveSignIn" type="button" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition">
+            <i data-lucide="log-in" class="w-4 h-4"></i>
+            <span>Google 로그인 및 보관함 스캔</span>
+          </button>
+        </div>
+
+        <div id="driveArchiveListWrap" class="hidden space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-800 dark:text-slate-100">Drive에서 찾은 메일 인덱스</span>
+            <div class="flex items-center gap-2">
+              <button id="btnDriveSelectAll" type="button" class="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200">전체 선택</button>
+              <button id="btnDriveRefresh" type="button" class="text-[11px] text-sky-600 dark:text-sky-400 hover:underline">새로고침</button>
+            </div>
+          </div>
+          <div id="driveArchiveList" class="space-y-1.5 max-h-56 overflow-y-auto scroll-thin pr-1"></div>
+          <button id="btnDriveLoadSelected" type="button" class="hidden w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold bg-navy-900 hover:bg-navy-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white transition">
+            <i data-lucide="layers" class="w-4 h-4"></i>
+            <span id="btnDriveLoadSelectedLabel">선택한 보관함 함께 불러오기</span>
+          </button>
+        </div>
+
+        <details class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 text-xs text-slate-600 dark:text-slate-300">
+          <summary class="font-semibold cursor-pointer text-slate-800 dark:text-slate-100">최초 1회 설정 방법 (무료, Mac 저장 불필요)</summary>
+          <ol class="list-decimal pl-4 mt-2 space-y-1.5 leading-relaxed">
+            <li>Google Cloud Console에서 새 프로젝트 생성 → <strong>Google Drive API</strong> 사용 설정.</li>
+            <li><strong>OAuth 클라이언트 ID</strong> (웹 애플리케이션) 생성 → <em>승인된 JavaScript 원본</em>에 GitHub Pages 주소 등록.</li>
+            <li>위 입력칸에 Client ID를 붙여넣고 로그인하면 Drive의 <code>index.json</code> 목록을 자동으로 불러옵니다.</li>
+            <li>새 <code>.pst</code> 변환도 키트에 포함된 <strong>Google Colab 노트북</strong>(<code>pst_to_index_colab.ipynb</code>)으로 Drive 안에서 바로 실행하면 Mac에 파일을 따로 두지 않아도 됩니다.</li>
+          </ol>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- NotebookLM Modal -->
+  <div id="notebookModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[2px] flex items-center justify-center p-3 md:p-6">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-lg max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h3 class="text-sm font-semibold flex items-center gap-2">
+          <i data-lucide="sparkles" class="w-4 h-4 text-indigo-600 dark:text-indigo-400"></i>
+          NotebookLM 연결 및 소스 내보내기
+        </h3>
+        <button id="btnCloseNotebookModal" type="button" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="닫기">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto scroll-thin p-5 space-y-4 text-xs md:text-sm">
+        <div class="space-y-2">
+          <label for="notebookUrlInput" class="block text-xs font-semibold text-slate-700 dark:text-slate-200">내 NotebookLM 노트북 주소 (나중에 입력해도 됩니다)</label>
+          <div class="flex gap-2">
+            <input id="notebookUrlInput" type="url" placeholder="https://notebooklm.google.com/notebook/..." class="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:border-indigo-600 focus:outline-none" />
+            <button id="btnSaveNotebookUrl" type="button" class="px-3 py-2 rounded-lg text-xs font-medium bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 shrink-0">저장</button>
+          </div>
+          <button id="btnOpenNotebookUrl" type="button" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+            <i data-lucide="external-link" class="w-4 h-4"></i>
+            <span id="btnOpenNotebookLabel">NotebookLM 열기</span>
+          </button>
+        </div>
+
+        <div class="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+          <div>
+            <div class="text-xs font-semibold text-slate-800 dark:text-slate-100 mb-1">NotebookLM 소스 파일로 내보내기</div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">선택한 메일들을 날짜·선박·발신자·본문·첨부 목록이 정리된 가벼운 Markdown(.md) 파일 하나로 묶어 줍니다. 그대로 NotebookLM에 소스로 추가하면 AI 검색·요약이 바로 됩니다.</p>
+          </div>
+
+          <div class="space-y-1.5 text-xs">
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="radio" name="nbScope" value="filtered" checked class="text-indigo-600 focus:ring-indigo-500" />
+              <span>현재 화면에 필터/검색된 메일만</span>
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="radio" name="nbScope" value="checked" class="text-indigo-600 focus:ring-indigo-500" />
+              <span>체크한 선박·보관함의 전체 메일</span>
+            </label>
+          </div>
+
+          <div id="nbExportStats" class="px-3 py-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800/60 text-indigo-900 dark:text-indigo-200 text-xs font-medium">
+            내보낼 대상: 0건 (약 0 KB)
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button id="btnDownloadNotebookMd" type="button" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-navy-900 hover:bg-navy-800 dark:bg-sky-600 dark:hover:bg-sky-500 text-white transition">
+              <i data-lucide="download" class="w-4 h-4"></i>
+              <span>.md 파일 저장</span>
+            </button>
+            <button id="btnCopyNotebookMd" type="button" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 transition">
+              <i data-lucide="copy" class="w-4 h-4"></i>
+              <span>텍스트 복사</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2.5 rounded-xl bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs font-medium shadow-lg flex items-center gap-2 max-w-[90vw]">
+    <i data-lucide="info" class="w-4 h-4 shrink-0 text-sky-400 dark:text-sky-600"></i>
+    <span id="toastText"></span>
+  </div>
+
+  <script>
+    const SAMPLE_ARCHIVE = {
+      archive_name: "MV_Morning_Catherine_2026_Sample.pst",
+      generated_at: "2026-12-22T09:30:00Z",
+      messages: [
+        {
+          id: "msg-001",
+          folder: "받은편지함",
+          subject: "[MV Morning Catherine] Main Engine LO Purifier No.1 부품 발주 승인 건",
+          from_name: "김성호 감독 (Superintendent)",
+          from_email: "sh.kim@shipmgmt.co.kr",
+          to: ["ce.morningcatherine@vessel.shipmgmt.co.kr"],
+          cc: ["purchasing@shipmgmt.co.kr"],
+          date: "2026-12-21T08:42:00Z",
+          body: "기관장님, 안녕하십니까.\n\n요청하신 Main Engine LO Purifier No.1 Bowl Seal Kit 및 Vertical Shaft Bearing 발주 건 검토 완료하여 승인 처리하였습니다.\n\n- 발주번호: PO-2026-MC-1184\n- 공급예정항: Shanghai (2027년 1월 초 기항 예정)\n- 선적 시 패킹리스트 및 성적서(Certificate) 첨부본을 본선에 함께 전달 예정입니다.\n\n장착 작업 전 기존 Clearance 측정값 회신 부탁드립니다.\n감사합니다.\n\n김성호 드림",
+          attachments: [
+            {
+              name: "PO-2026-MC-1184_Approved.pdf",
+              size: 428120,
+              mime: "application/pdf",
+              rel_path: "attachments/msg-001/PO-2026-MC-1184_Approved.pdf",
+              preview: "[승인 발주서 요약]\n발주번호: PO-2026-MC-1184\n선박명: M.V. Morning Catherine\n품목:\n1. Bowl Seal Kit (P/N: 562412-01) x 2 Sets\n2. Vertical Shaft Bearing (P/N: 541108-03) x 1 Set\n납품 예정지: Shanghai Anchorage / Terminal"
+            },
+            {
+              name: "Purifier_No1_Checklist.xlsx",
+              size: 94210,
+              mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              rel_path: "attachments/msg-001/Purifier_No1_Checklist.xlsx",
+              preview: "실제 파일은 Python 변환 스크립트 실행 후 추출된 attachments 폴더를 연결하면 바로 열 수 있습니다."
+            }
+          ]
+        },
+        {
+          id: "msg-002",
+          folder: "Bunkering",
+          subject: "VLSFO & MGO Bunkering Plan - Next Port Confirmation",
+          from_name: "Bunker Operations Desk",
+          from_email: "bunker.ops@shipmgmt.co.kr",
+          to: ["master.mc@vessel.shipmgmt.co.kr", "ce.morningcatherine@vessel.shipmgmt.co.kr"],
+          cc: ["operations@shipmgmt.co.kr"],
+          date: "2026-12-19T14:15:00Z",
+          body: "Dear Captain and Chief Engineer,\n\nPlease find the confirmed bunkering nomination details below:\n\n- Grade 1: VLSFO (Max 0.50% S) / 650 MT\n- Grade 2: MGO (DMA, Max 0.10% S) / 80 MT\n- Pumping Rate: approx. 250–300 MT/hr\n- Sampling: Continuous drip sampling at vessel manifold (4 bottles sealed)\n\nPlease confirm tank readiness and ullage calculation 24 hours prior to arrival.\n\nBest regards,\nBunker Operations Desk",
+          attachments: [
+            {
+              name: "Bunker_Nomination_202612.pdf",
+              size: 281400,
+              mime: "application/pdf",
+              rel_path: "attachments/msg-002/Bunker_Nomination_202612.pdf",
+              preview: "Nomination Ref: BNK-2026-1209\nVLSFO: 650 MT | MGO: 80 MT\nSupplier Barge: Confirmed (24h prior notice required)"
+            }
+          ]
+        },
+        {
+          id: "msg-003",
+          folder: "ISM / PSC",
+          subject: "ISM 내부심사 CAPA 종결 증빙자료 접수 확인",
+          from_name: "박지훈 팀장 (Marine Safety)",
+          from_email: "jh.park@shipmgmt.co.kr",
+          to: ["ce.morningcatherine@vessel.shipmgmt.co.kr"],
+          cc: ["master.mc@vessel.shipmgmt.co.kr"],
+          date: "2026-12-16T05:28:00Z",
+          body: "기관장님, 수고 많으십니다.\n\n송부해 주신 ISM 내부심사 CAPA 종결 보고서 및 기관실 OWS / Emergency Fire Pump 점검 사진 잘 수령하였습니다.\n\n- 지적사항 #2 (Boiler Water Test Log 누락): 종결 승인\n- 지적사항 #4 (Engine Room Escape Trunk 비상등 Battery 교체): 사진 확인 완료, 종결 승인\n\n다음 기항지 PSC 대비 현재 상태 유지 부탁드립니다.\n감사합니다.",
+          attachments: [
+            {
+              name: "CAPA_Closure_Confirmation.pdf",
+              size: 196500,
+              mime: "application/pdf",
+              rel_path: "attachments/msg-003/CAPA_Closure_Confirmation.pdf",
+              preview: "ISM Internal Audit CAPA Status: ALL CLOSED (2026-12-16)\nVerified by: Marine Safety Team"
+            },
+            {
+              name: "Escape_Trunk_Light_Photo.jpg",
+              size: 1420300,
+              mime: "image/jpeg",
+              rel_path: "attachments/msg-003/Escape_Trunk_Light_Photo.jpg",
+              preview: "이미지 첨부파일 미리보기는 실제 attachments 폴더 연결 시 화면에 바로 표시됩니다."
+            }
+          ]
+        },
+        {
+          id: "msg-004",
+          folder: "보낸편지함",
+          subject: "Re: 2026년 12월 기관부 월간 보고서 및 IMO DCS 연료 소모량 자료",
+          from_name: "정광하 기관장 (C/E)",
+          from_email: "ce.morningcatherine@vessel.shipmgmt.co.kr",
+          to: ["sh.kim@shipmgmt.co.kr", "tech.report@shipmgmt.co.kr"],
+          cc: ["master.mc@vessel.shipmgmt.co.kr"],
+          date: "2026-12-12T10:05:00Z",
+          body: "김성호 감독님, 안녕하십니까.\n\n2026년 12월 중간 기준 기관부 월간 운전 데이터 및 IMO DCS 연료 소모량 집계표를 송부드립니다.\n\n주요 특이사항:\n1. Aux Engine No.2 윤활유 분석 결과 이상 없음 (Viscosity, TBN 정상 범위)\n2. FW Generator 열교환기 세관 후 조수량 일 18.2톤으로 회복\n3. Main Engine Scavenging Air Space 점검 및 Drain 라인 청소 완료\n\n확인 후 추가 요청사항 있으면 회신 부탁드립니다.\n감사합니다.",
+          attachments: [
+            {
+              name: "IMO_DCS_Dec2026_Draft.csv",
+              size: 28410,
+              mime: "text/csv",
+              rel_path: "attachments/msg-004/IMO_DCS_Dec2026_Draft.csv",
+              preview: "Date,VLSFO_MT,MGO_MT,Distance_NM,ME_Hours\n2026-12-01,24.5,1.2,312,24.0\n2026-12-02,25.1,1.0,320,24.0\n2026-12-03,23.8,1.1,305,24.0"
+            }
+          ]
+        },
+        {
+          id: "msg-005",
+          folder: "기술/장비",
+          subject: "Auxiliary Engine No.3 Fuel Injection Valve Overhaul 주기 안내",
+          from_name: "Technical Support Center",
+          from_email: "tech.support@engine-oem.com",
+          to: ["ce.morningcatherine@vessel.shipmgmt.co.kr"],
+          cc: [],
+          date: "2026-12-08T03:19:00Z",
+          body: "Dear Chief Engineer,\n\nRegarding the Auxiliary Engine No.3 (running hours approx. 14,800 hrs), please note the updated service bulletin for Fuel Injection Valve overhaul:\n\n- Opening pressure check every 2,500 hrs\n- Nozzle tip replacement recommended at 5,000 hrs\n- Tightening torque for valve holder stud: 120 Nm (lubricated)\n\nAttached is the revised Service Bulletin PDF for your onboard technical library.",
+          attachments: [
+            {
+              name: "SB-2026-AE3-FIV.pdf",
+              size: 754800,
+              mime: "application/pdf",
+              rel_path: "attachments/msg-005/SB-2026-AE3-FIV.pdf",
+              preview: "Service Bulletin SB-2026-AE3-FIV\nUpdated torque & inspection intervals for AE Fuel Injection Valves."
+            }
+          ]
+        },
+        {
+          id: "msg-006",
+          folder: "받은편지함",
+          subject: "교대 예정 기관사 인수인계서 양식 및 일정 공지",
+          from_name: "인사해무팀 (Crew Dept)",
+          from_email: "crew@shipmgmt.co.kr",
+          to: ["ce.morningcatherine@vessel.shipmgmt.co.kr"],
+          cc: ["master.mc@vessel.shipmgmt.co.kr"],
+          date: "2026-12-03T06:50:00Z",
+          body: "기관장님, 안녕하십니까.\n\n차기 교대 일정 확정 전까지 인수인계서 초안 작성을 부탁드립니다. 특히 진행 중인 부품 발주 현황(PO 번호 포함)과 다음 도크/정비 시 유의할 장비 이력을 별첨으로 정리해 주시면 큰 도움이 되겠습니다.\n\n첨부된 표준 양식 파일 참고 부탁드립니다.\n감사합니다.",
+          attachments: []
+        }
+      ]
+    };
+
+    const SAMPLE_ARCHIVES_MULTI = [
+      {
+        id: "sample-mc-2026",
+        archive_name: "MV_Morning_Catherine_2026_H2.pst",
+        vessel: "M.V. Morning Catherine",
+        year: "2026 H2",
+        generated_at: "2026-12-22T09:30:00Z",
+        messages: SAMPLE_ARCHIVE.messages.slice(0, 4)
+      },
+      {
+        id: "sample-mc-2025",
+        archive_name: "MV_Morning_Catherine_2025_H2.pst",
+        vessel: "M.V. Morning Catherine",
+        year: "2025 H2",
+        generated_at: "2025-11-30T12:00:00Z",
+        messages: [
+          ...SAMPLE_ARCHIVE.messages.slice(4, 6),
+          {
+            id: "msg-mc25-001",
+            folder: "Bunkering",
+            subject: "Singapore VLSFO BDN & Lab Analysis Report (2025-10)",
+            from_name: "Fuel Quality Lab",
+            from_email: "reports@fueltesting.sg",
+            to: ["ce.morningcatherine@vessel.shipmgmt.co.kr"],
+            cc: ["sh.kim@shipmgmt.co.kr"],
+            date: "2025-10-18T07:10:00Z",
+            body: "Dear Chief Engineer,\n\nFuel sample test result for BDN #SG-2025-88421 is within ISO 8217 specification.\n- Density @15°C: 974.2 kg/m3\n- Viscosity @50°C: 186.4 cSt\n- Sulfur: 0.44 % m/m\n\nSafe to consume.",
+            attachments: [
+              { name: "BDN_SG_2025_88421.pdf", size: 312000, mime: "application/pdf", rel_path: "attachments/msg-mc25-001/BDN_SG_2025_88421.pdf", preview: "Fuel Analysis Report: ON-SPEC (ISO 8217:2017 RMG 380)" }
+            ]
+          }
+        ]
+      },
+      {
+        id: "sample-ph-2024",
+        archive_name: "MV_Pacific_Harmony_2024_H1.pst",
+        vessel: "M.V. Pacific Harmony",
+        year: "2024 H1",
+        generated_at: "2024-12-15T10:00:00Z",
+        messages: [
+          {
+            id: "msg-ph24-001",
+            folder: "받은편지함",
+            subject: "[MV Pacific Harmony] Dry Dock Repair Specification Final Draft",
+            from_name: "이민수 감독 (Tech Dept)",
+            from_email: "ms.lee@shipmgmt.co.kr",
+            to: ["ce.pacificharmony@vessel.shipmgmt.co.kr"],
+            cc: [],
+            date: "2024-11-22T04:15:00Z",
+            body: "기관장님,\n\n2025년 초 예정된 MV Pacific Harmony 정기 입거 수리(Dry Dock) 사양서 최종 초안 송부드립니다.\n- Tail Shaft Sealing 교체\n- Sea Chest Valve Overhaul\n- Aux Boiler Safety Valve Inspection\n\n확인 후 추가 공사 항목 있으면 회신 부탁드립니다.",
+            attachments: [
+              { name: "PH_DD_Spec_2024_Final.pdf", size: 1280400, mime: "application/pdf", rel_path: "attachments/msg-ph24-001/PH_DD_Spec_2024_Final.pdf", preview: "M.V. Pacific Harmony Dry Dock Specification Summary" }
+            ]
+          },
+          {
+            id: "msg-ph24-002",
+            folder: "ISM / PSC",
+            subject: "Busan PSC Inspection - Zero Deficiency Confirmation",
+            from_name: "Marine Safety Team",
+            from_email: "safety@shipmgmt.co.kr",
+            to: ["master.ph@vessel.shipmgmt.co.kr", "ce.pacificharmony@vessel.shipmgmt.co.kr"],
+            cc: [],
+            date: "2024-08-09T09:00:00Z",
+            body: "Congratulations to Master, Chief Engineer, and all crew onboard M.V. Pacific Harmony.\n\nToday's PSC inspection in Busan Port was completed with ZERO deficiencies.",
+            attachments: []
+          }
+        ]
+      }
+    ];
+
+    function parseVesselAndYear(name) {
+      const base = String(name || "").replace(/\.pst$/i, "").replace(/\.json$/i, "").trim();
+      const yearMatch = base.match(/(20\d{2}|19\d{2})/);
+      const yearNum = yearMatch ? yearMatch[1] : "";
+      const periodMatch = base.match(/(?:20\d{2}|19\d{2})[_-]?([Hh][12]|[Qq][1-4])/);
+      const period = periodMatch ? periodMatch[1].toUpperCase() : "";
+      const year = yearNum ? (period ? `${yearNum} ${period}` : yearNum) : period;
+      let vessel = base.replace(/[_-]+(20\d{2}|19\d{2}).*$/, "").replace(/[_-]+/g, " ").trim();
+      if (!vessel) vessel = base || "미분류 선박";
+      vessel = vessel.replace(/^MV\s+/i, "M.V. ");
+      return { vessel, year };
+    }
+
+    function normalizeArchiveObj(raw, idFallback) {
+      const name = raw.archive_name || idFallback || "archive.pst";
+      const parsed = parseVesselAndYear(name);
+      return {
+        id: raw.id || idFallback || `arc-${Math.random().toString(36).slice(2, 9)}`,
+        archive_name: name,
+        vessel: raw.vessel || parsed.vessel,
+        year: raw.year || parsed.year,
+        generated_at: raw.generated_at || "",
+        driveParentId: raw.driveParentId || null,
+        messages: (raw.messages || []).map(m => ({ ...m }))
+      };
+    }
+
+    function getActiveMessages() {
+      const out = [];
+      for (const arc of state.archives) {
+        if (!state.selectedArchiveIds.has(arc.id)) continue;
+        if (state.selectedVessel && arc.vessel !== state.selectedVessel) continue;
+        for (const m of (arc.messages || [])) {
+          out.push({
+            ...m,
+            _uid: `${arc.id}::${m.id}`,
+            _archiveId: arc.id,
+            _archiveName: arc.archive_name,
+            _vessel: arc.vessel,
+            _year: arc.year
+          });
+        }
+      }
+      return out;
+    }
+
+    const STORAGE_KEY_STARS = "pst_viewer_stars_v1";
+    const STORAGE_KEY_THEME = "pst_viewer_theme_v1";
+    const STORAGE_KEY_DRIVE_CID = "pst_viewer_drive_client_id_v1";
+    const STORAGE_KEY_DRIVE_FOLDER = "pst_viewer_drive_folder_v1";
+    const STORAGE_KEY_NOTEBOOK_URL = "pst_viewer_notebooklm_url_v1";
+
+    const state = {
+      archives: SAMPLE_ARCHIVES_MULTI.map(a => normalizeArchiveObj(a, a.id)),
+      selectedArchiveIds: new Set(SAMPLE_ARCHIVES_MULTI.map(a => a.id)),
+      selectedVessel: "",
+      archive: SAMPLE_ARCHIVE,
+      isSample: true,
+      selectedFolder: "__ALL__", // __ALL__, __STARRED__, __WITH_ATTACH__, or folder name
+      selectedId: null,
+      search: "",
+      sender: "",
+      sort: "newest",
+      attachOnly: false,
+      stars: new Set(),
+      linkedFiles: new Map(), // filename or rel_path -> File
+      notebookUrl: "",
+      activeAttachment: null,
+      drive: {
+        token: null,
+        clientId: "",
+        folderName: "Ship_Mail_Archive",
+        tokenClient: null,
+        archives: [],
+        activeArchiveParentId: null,
+        attachFileMap: new Map() // rel_path/filename -> Drive file id
+      }
+    };
+
+    // Helpers
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    function highlightText(text, query) {
+      const safe = escapeHtml(text);
+      if (!query.trim()) return safe;
+      const escapedQ = query.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(${escapedQ})`, "gi");
+      return safe.replace(re, '<mark class="hl">$1</mark>');
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return "0 B";
+      const units = ["B", "KB", "MB", "GB"];
+      const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+      return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+    }
+
+    function formatDateShort(iso) {
+      const d = new Date(iso);
+      if (isNaN(d)) return iso || "";
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      const now = new Date();
+      if (y === now.getFullYear()) return `${m}/${day}`;
+      return `${y}.${m}.${day}`;
+    }
+
+    function formatDateFull(iso) {
+      const d = new Date(iso);
+      if (isNaN(d)) return iso || "";
+      return d.toLocaleString("ko-KR", {
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false
+      });
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      document.getElementById("toastText").textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+    }
+
+    function loadPrefs() {
+      try {
+        const s = JSON.parse(localStorage.getItem(STORAGE_KEY_STARS) || "[]");
+        if (Array.isArray(s)) state.stars = new Set(s);
+        const theme = localStorage.getItem(STORAGE_KEY_THEME);
+        if (theme === "dark") document.documentElement.classList.add("dark");
+        state.drive.clientId = localStorage.getItem(STORAGE_KEY_DRIVE_CID) || "";
+        state.drive.folderName = localStorage.getItem(STORAGE_KEY_DRIVE_FOLDER) || "Ship_Mail_Archive";
+        state.notebookUrl = localStorage.getItem(STORAGE_KEY_NOTEBOOK_URL) || "";
+      } catch (_) {}
+    }
+
+    function saveStars() {
+      try {
+        localStorage.setItem(STORAGE_KEY_STARS, JSON.stringify([...state.stars]));
+      } catch (_) {}
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.classList.toggle("dark");
+      try { localStorage.setItem(STORAGE_KEY_THEME, isDark ? "dark" : "light"); } catch (_) {}
+      updateThemeIcon();
+    }
+
+    function updateThemeIcon() {
+      const btn = document.getElementById("btnTheme");
+      const isDark = document.documentElement.classList.contains("dark");
+      btn.innerHTML = `<i data-lucide="${isDark ? "sun" : "moon"}" class="w-4 h-4"></i>`;
+      lucide.createIcons({ nodes: [btn] });
+    }
+
+    function findLinkedFile(att) {
+      if (!att) return null;
+      if (att.rel_path && state.linkedFiles.has(att.rel_path)) return state.linkedFiles.get(att.rel_path);
+      const normPath = (att.rel_path || "").replace(/^\.\//, "").toLowerCase();
+      if (normPath && state.linkedFiles.has(normPath)) return state.linkedFiles.get(normPath);
+      if (att.name && state.linkedFiles.has(att.name.toLowerCase())) return state.linkedFiles.get(att.name.toLowerCase());
+      return null;
+    }
+
+    function getFilteredMessages() {
+      const q = state.search.trim().toLowerCase();
+      let items = getActiveMessages().filter(m => {
+        if (state.selectedFolder === "__STARRED__" && !state.stars.has(m._uid || m.id)) return false;
+        if (state.selectedFolder === "__WITH_ATTACH__" && !(m.attachments && m.attachments.length)) return false;
+        if (!["__ALL__", "__STARRED__", "__WITH_ATTACH__"].includes(state.selectedFolder) && m.folder !== state.selectedFolder) return false;
+        if (state.attachOnly && !(m.attachments && m.attachments.length)) return false;
+        if (state.sender && (m.from_email || m.from_name) !== state.sender) return false;
+        if (q) {
+          const attNames = (m.attachments || []).map(a => a.name).join(" ");
+          const hay = [m.subject, m.from_name, m.from_email, (m.to || []).join(" "), (m.cc || []).join(" "), m.body, attNames, m.folder].join(" ").toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      items = items.slice().sort((a, b) => {
+        if (state.sort === "oldest") return new Date(a.date) - new Date(b.date);
+        if (state.sort === "attachments") {
+          const diff = (b.attachments?.length || 0) - (a.attachments?.length || 0);
+          return diff !== 0 ? diff : new Date(b.date) - new Date(a.date);
+        }
+        return new Date(b.date) - new Date(a.date);
+      });
+      return items;
+    }
+
+    function populateSenderFilter() {
+      const select = document.getElementById("senderFilter");
+      const current = state.sender;
+      const map = new Map();
+      getActiveMessages().forEach(m => {
+        const key = m.from_email || m.from_name || "";
+        if (!key) return;
+        if (!map.has(key)) map.set(key, m.from_name || m.from_email);
+      });
+      select.innerHTML = `<option value="">모든 발신자</option>` +
+        [...map.entries()]
+          .sort((a, b) => a[1].localeCompare(b[1], "ko"))
+          .map(([k, label]) => `<option value="${escapeHtml(k)}" ${k === current ? "selected" : ""}>${escapeHtml(label)}</option>`)
+          .join("");
+    }
+
+    function renderArchiveSelector() {
+      const vessels = [...new Set(state.archives.map(a => a.vessel))].sort((a, b) => a.localeCompare(b, "ko"));
+      const vesselBar = document.getElementById("vesselFilterBar");
+      if (vesselBar) {
+        vesselBar.innerHTML = [
+          `<button type="button" data-vessel="" class="px-2 py-1 rounded-md text-[10px] font-medium border transition ${!state.selectedVessel ? "bg-navy-900 text-white border-navy-900 dark:bg-sky-600 dark:border-sky-600" : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"}">전체 선박</button>`,
+          ...vessels.map(v => {
+            const shortV = v.replace(/^M\.V\.\s*/i, "");
+            const active = state.selectedVessel === v;
+            return `<button type="button" data-vessel="${escapeHtml(v)}" class="px-2 py-1 rounded-md text-[10px] font-medium border transition truncate max-w-[140px] ${active ? "bg-navy-900 text-white border-navy-900 dark:bg-sky-600 dark:border-sky-600" : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"}" title="${escapeHtml(v)}">${escapeHtml(shortV)}</button>`;
+          })
+        ].join("");
+      }
+
+      const checklist = document.getElementById("archiveChecklist");
+      if (checklist) {
+        const visible = state.archives
+          .filter(a => !state.selectedVessel || a.vessel === state.selectedVessel)
+          .sort((a, b) => (b.year || "").localeCompare(a.year || "") || a.archive_name.localeCompare(b.archive_name));
+        checklist.innerHTML = visible.map(a => {
+          const checked = state.selectedArchiveIds.has(a.id);
+          return `
+            <label class="flex items-start gap-2 px-2 py-1.5 rounded-lg cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition text-xs">
+              <input type="checkbox" data-archive-chk="${escapeHtml(a.id)}" ${checked ? "checked" : ""} class="mt-0.5 rounded border-slate-300 text-navy-900 focus:ring-sky-500" />
+              <div class="min-w-0 flex-1">
+                <div class="font-medium text-slate-800 dark:text-slate-100 truncate">${escapeHtml(a.vessel.replace(/^M\.V\.\s*/i, ""))}</div>
+                <div class="text-[10px] text-slate-400 flex items-center justify-between gap-1">
+                  <span>${escapeHtml(a.year || "연도 미지정")}</span>
+                  <span>${(a.messages || []).length}건</span>
+                </div>
+              </div>
+            </label>`;
+        }).join("");
+      }
+    }
+
+    function renderSidebar() {
+      renderArchiveSelector();
+      const msgs = getActiveMessages();
+      const total = msgs.length;
+      const starredCount = msgs.filter(m => state.stars.has(m._uid || m.id)).length;
+      const withAttachCount = msgs.filter(m => m.attachments && m.attachments.length).length;
+
+      const folderCounts = new Map();
+      msgs.forEach(m => {
+        const f = m.folder || "기타";
+        folderCounts.set(f, (folderCounts.get(f) || 0) + 1);
+      });
+
+      const smartItems = [
+        { id: "__ALL__", label: "전체 메일", icon: "inbox", count: total },
+        { id: "__STARRED__", label: "중요 표시", icon: "star", count: starredCount },
+        { id: "__WITH_ATTACH__", label: "첨부파일 있음", icon: "paperclip", count: withAttachCount },
+      ];
+
+      const renderItem = (item) => {
+        const active = state.selectedFolder === item.id;
+        return `
+          <button type="button" data-folder="${escapeHtml(item.id)}" class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-sm transition ${
+            active
+              ? "bg-navy-50 dark:bg-sky-950/70 text-navy-900 dark:text-sky-300 font-semibold"
+              : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+          }">
+            <span class="flex items-center gap-2 min-w-0">
+              <i data-lucide="${item.icon}" class="w-4 h-4 shrink-0 ${active ? "text-navy-700 dark:text-sky-400" : "text-slate-400"}"></i>
+              <span class="truncate">${escapeHtml(item.label)}</span>
+            </span>
+            <span class="text-xs px-1.5 py-0.5 rounded-md ${active ? "bg-navy-100 dark:bg-sky-900/60 text-navy-800 dark:text-sky-200" : "text-slate-400"}">${item.count}</span>
+          </button>`;
+      };
+
+      document.getElementById("smartNav").innerHTML = smartItems.map(renderItem).join("");
+      document.getElementById("folderNav").innerHTML = [...folderCounts.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0], "ko"))
+        .map(([f, count]) => renderItem({ id: f, label: f, icon: "folder", count }))
+        .join("");
+
+      const activeCount = state.archives.filter(a => state.selectedArchiveIds.has(a.id) && (!state.selectedVessel || a.vessel === state.selectedVessel)).length;
+      document.getElementById("statPstName").textContent = `${activeCount} / ${state.archives.length}개 선택`;
+      document.getElementById("statPstName").title = state.archives.map(a => a.archive_name).join(", ");
+      document.getElementById("statTotalCount").textContent = total.toLocaleString();
+      document.getElementById("statAttachCount").textContent = withAttachCount.toLocaleString();
+      document.getElementById("statLinkedFiles").textContent = `${state.linkedFiles.size}개`;
+
+      const badge = document.getElementById("archiveBadge");
+      badge.textContent = state.isSample ? `샘플 (${state.archives.length}개 보관함)` : `${state.archives.length}개 보관함 로드됨`;
+
+      lucide.createIcons({ nodes: [document.getElementById("sidebar")] });
+    }
+
+    function renderList() {
+      const items = getFilteredMessages();
+      const labelMap = { "__ALL__": "전체 메일", "__STARRED__": "중요 표시", "__WITH_ATTACH__": "첨부파일 있음" };
+      document.getElementById("currentViewLabel").textContent = labelMap[state.selectedFolder] || state.selectedFolder;
+      document.getElementById("resultCount").textContent = items.length;
+
+      const hasFilter = Boolean(state.search.trim() || state.sender || state.attachOnly);
+      document.getElementById("filterActiveTag").classList.toggle("hidden", !hasFilter);
+
+      const listEl = document.getElementById("messageList");
+      if (items.length === 0) {
+        listEl.innerHTML = `
+          <div class="p-8 text-center text-slate-400 dark:text-slate-500">
+            <i data-lucide="search-x" class="w-8 h-8 mx-auto mb-2 opacity-60"></i>
+            <p class="text-sm font-medium text-slate-600 dark:text-slate-300">조건에 맞는 메일이 없습니다.</p>
+            <p class="text-xs mt-1">검색어나 발신자 필터를 변경해 보세요.</p>
+          </div>`;
+        lucide.createIcons({ nodes: [listEl] });
+        return;
+      }
+
+      listEl.innerHTML = items.map(m => {
+        const uid = m._uid || m.id;
+        const selected = uid === state.selectedId;
+        const starred = state.stars.has(uid);
+        const vesselShort = (m._vessel || "").replace(/^M\.V\.\s*/i, "");
+        const attCount = (m.attachments || []).length;
+        const snippet = (m.body || "").replace(/\s+/g, " ").trim().slice(0, 88);
+        return `
+          <div data-msg-id="${escapeHtml(uid)}" role="button" tabindex="0" class="w-full text-left px-3.5 py-3 cursor-pointer transition border-l-[3px] ${
+            selected
+              ? "bg-navy-50/90 dark:bg-sky-950/40 border-l-navy-700 dark:border-l-sky-400"
+              : "bg-white dark:bg-slate-900 border-l-transparent hover:bg-slate-50 dark:hover:bg-slate-800/60"
+          }">
+            <div class="flex items-center justify-between gap-2 mb-0.5">
+              <span class="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">${highlightText(m.from_name || m.from_email || "(발신자 없음)", state.search)}</span>
+              <span class="text-[11px] text-slate-400 shrink-0">${escapeHtml(formatDateShort(m.date))}</span>
+            </div>
+            <div class="text-sm font-medium text-slate-900 dark:text-slate-100 truncate mb-0.5">
+              ${highlightText(m.subject || "(제목 없음)", state.search)}
+            </div>
+            <div class="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
+              ${highlightText(snippet, state.search)}
+            </div>
+            <div class="mt-2 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="px-1.5 py-0.5 rounded bg-navy-50 dark:bg-navy-800/60 text-[10px] font-semibold text-navy-700 dark:text-sky-300 truncate max-w-[130px]">${escapeHtml(vesselShort)}${m._year ? " · " + escapeHtml(m._year) : ""}</span>
+                <span class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate max-w-[90px]">${escapeHtml(m.folder || "기타")}</span>
+                ${attCount > 0 ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/70 text-[10px] font-medium text-sky-700 dark:text-sky-300"><i data-lucide="paperclip" class="w-3 h-3"></i>${attCount}</span>` : ""}
+              </div>
+              <button type="button" data-star-id="${escapeHtml(uid)}" class="p-1 -m-1 rounded hover:bg-slate-200/70 dark:hover:bg-slate-700 ${starred ? "text-amber-500" : "text-slate-300 dark:text-slate-600 hover:text-amber-400"}" aria-label="중요 표시">
+                <i data-lucide="star" class="w-3.5 h-3.5 ${starred ? "fill-amber-400" : ""}"></i>
+              </button>
+            </div>
+          </div>`;
+      }).join("");
+
+      lucide.createIcons({ nodes: [listEl] });
+    }
+
+    function renderDetail() {
+      const container = document.getElementById("detailContent");
+      const msg = getActiveMessages().find(m => (m._uid || m.id) === state.selectedId);
+
+      // Sync mobile star button
+      const mobileStar = document.getElementById("btnMobileStar");
+      if (msg) {
+        const isStar = state.stars.has(msg._uid || msg.id);
+        mobileStar.innerHTML = `<i data-lucide="star" class="w-4 h-4 ${isStar ? "text-amber-500 fill-amber-400" : ""}"></i>`;
+        lucide.createIcons({ nodes: [mobileStar] });
+      }
+
+      if (!msg) {
+        container.innerHTML = `
+          <div class="h-full flex flex-col items-center justify-center text-center text-slate-400 dark:text-slate-500 p-6">
+            <div class="w-14 h-14 rounded-2xl bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center mb-3">
+              <i data-lucide="mail-open" class="w-7 h-7 opacity-70"></i>
+            </div>
+            <p class="text-sm font-medium text-slate-600 dark:text-slate-300">목록에서 메일을 선택하세요</p>
+            <p class="text-xs mt-1 max-w-xs">보낸 사람, 본문 내용, 첨부파일 목록을 바로 확인할 수 있습니다.</p>
+          </div>`;
+        lucide.createIcons({ nodes: [container] });
+        return;
+      }
+
+      const starred = state.stars.has(msg._uid || msg.id);
+      const attachments = msg.attachments || [];
+      const toStr = (msg.to || []).join(", ") || "-";
+      const ccStr = (msg.cc || []).join(", ");
+
+      container.innerHTML = `
+        <article class="max-w-3xl mx-auto bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
+          <div class="p-4 md:p-6 border-b border-slate-100 dark:border-slate-800">
+            <div class="flex items-start justify-between gap-3">
+              <h2 class="text-base md:text-lg font-bold text-slate-900 dark:text-white leading-snug">
+                ${highlightText(msg.subject || "(제목 없음)", state.search)}
+              </h2>
+              <button id="btnDetailStar" type="button" class="hidden md:inline-flex shrink-0 p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 ${starred ? "text-amber-500" : "text-slate-400"}" title="중요 표시">
+                <i data-lucide="star" class="w-4 h-4 ${starred ? "fill-amber-400" : ""}"></i>
+              </button>
+            </div>
+
+            <div class="mt-4 flex flex-wrap items-start gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-300">
+              <div class="flex items-center gap-2 min-w-0">
+                <div class="w-8 h-8 rounded-full bg-navy-900 text-white flex items-center justify-center text-xs font-semibold shrink-0">
+                  ${escapeHtml((msg.from_name || msg.from_email || "?").slice(0, 1).toUpperCase())}
+                </div>
+                <div class="min-w-0">
+                  <div class="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    ${highlightText(msg.from_name || msg.from_email || "(발신자 없음)", state.search)}
+                  </div>
+                  <div class="text-slate-500 dark:text-slate-400 truncate">
+                    ${highlightText(msg.from_email || "", state.search)}
+                  </div>
+                </div>
+              </div>
+              <div class="ml-auto text-right text-[11px] text-slate-400 space-y-1">
+                <div>${escapeHtml(formatDateFull(msg.date))}</div>
+                <span class="inline-block px-2 py-0.5 rounded-md bg-navy-50 dark:bg-sky-950 text-navy-700 dark:text-sky-300 font-semibold mr-1">${escapeHtml(msg._vessel || "")}${msg._year ? " · " + escapeHtml(msg._year) : ""}</span><span class="inline-block px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">${escapeHtml(msg.folder || "기타")}</span>
+              </div>
+            </div>
+
+            <div class="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-1 text-xs text-slate-500 dark:text-slate-400">
+              <div class="flex gap-2"><span class="w-12 shrink-0 font-medium text-slate-400">받는 사람</span><span class="break-all text-slate-700 dark:text-slate-300">${escapeHtml(toStr)}</span></div>
+              ${ccStr ? `<div class="flex gap-2"><span class="w-12 shrink-0 font-medium text-slate-400">참조</span><span class="break-all text-slate-700 dark:text-slate-300">${escapeHtml(ccStr)}</span></div>` : ""}
+            </div>
+          </div>
+
+          ${attachments.length > 0 ? `
+          <div class="px-4 md:px-6 py-3 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800">
+            <div class="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 mb-2">
+              <i data-lucide="paperclip" class="w-3.5 h-3.5 text-sky-600 dark:text-sky-400"></i>
+              <span>첨부파일 ${attachments.length}개</span>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              ${attachments.map((att, idx) => {
+                const linked = Boolean(findLinkedFile(att));
+                return `
+                  <button type="button" data-att-idx="${idx}" class="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border ${linked ? "border-sky-400 dark:border-sky-600" : "border-slate-200 dark:border-slate-700"} hover:border-navy-600 dark:hover:border-sky-400 transition text-left max-w-full shadow-xs">
+                    <i data-lucide="${att.mime && att.mime.startsWith("image/") ? "image" : "file-text"}" class="w-4 h-4 shrink-0 text-sky-600 dark:text-sky-400"></i>
+                    <div class="min-w-0">
+                      <div class="text-xs font-medium text-slate-800 dark:text-slate-100 truncate max-w-[200px]">${highlightText(att.name, state.search)}</div>
+                      <div class="text-[10px] text-slate-400">${escapeHtml(formatBytes(att.size))}${linked ? " · 연결됨" : ""}</div>
+                    </div>
+                  </button>`;
+              }).join("")}
+            </div>
+          </div>` : ""}
+
+          <div class="p-4 md:p-6">
+            <div class="msg-body text-sm text-slate-800 dark:text-slate-200">${highlightText(msg.body || "(본문 없음)", state.search)}</div>
+          </div>
+        </article>`;
+
+      const detailStar = document.getElementById("btnDetailStar");
+      if (detailStar) {
+        detailStar.addEventListener("click", () => toggleStar(msg._uid || msg.id));
+      }
+      container.querySelectorAll("[data-att-idx]").forEach(btn => {
+        btn.addEventListener("click", () => openAttachmentModal(msg, Number(btn.dataset.attIdx)));
+      });
+      lucide.createIcons({ nodes: [container] });
+    }
+
+    function openAttachmentModal(msg, idx) {
+      const att = (msg.attachments || [])[idx];
+      if (!att) return;
+      state.activeAttachment = att;
+      const linkedFile = findLinkedFile(att);
+
+      document.getElementById("attachModalTitle").textContent = att.name;
+      document.getElementById("attachModalMeta").textContent =
+        `${formatBytes(att.size)} · ${att.mime || "application/octet-stream"}${linkedFile ? " · 로컬 파일 연결됨" : " · 메타데이터/미리보기"}`;
+
+      const bodyEl = document.getElementById("attachModalBody");
+      if (linkedFile && linkedFile.type.startsWith("image/")) {
+        const url = URL.createObjectURL(linkedFile);
+        bodyEl.innerHTML = `<img src="${url}" alt="${escapeHtml(att.name)}" class="max-w-full h-auto rounded-lg mx-auto" />`;
+      } else if (linkedFile && (linkedFile.type.startsWith("text/") || /\.(csv|txt|log|json|md)$/i.test(linkedFile.name))) {
+        bodyEl.innerHTML = `<div class="text-xs text-slate-400">텍스트 파일 불러오는 중...</div>`;
+        linkedFile.text().then(txt => {
+          bodyEl.innerHTML = `<pre class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs overflow-x-auto whitespace-pre-wrap">${escapeHtml(txt.slice(0, 12000))}</pre>`;
+        });
+      } else if (att.preview) {
+        bodyEl.innerHTML = `<pre class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs leading-relaxed whitespace-pre-wrap border border-slate-200 dark:border-slate-700">${escapeHtml(att.preview)}</pre>`;
+      } else {
+        bodyEl.innerHTML = `
+          <div class="py-8 text-center text-slate-500 dark:text-slate-400 space-y-2">
+            <i data-lucide="file" class="w-10 h-10 mx-auto opacity-50"></i>
+            <p class="text-sm font-medium text-slate-700 dark:text-slate-200">연결된 원본 첨부파일이 없습니다.</p>
+            <p class="text-xs">상단의 <strong>첨부 연결</strong> 버튼으로 추출된 <code>attachments</code> 폴더 안의 파일을 선택하면 바로 미리보기 및 다운로드할 수 있습니다.</p>
+            ${att.rel_path ? `<p class="text-[11px] text-slate-400 font-mono">${escapeHtml(att.rel_path)}</p>` : ""}
+          </div>`;
+        lucide.createIcons({ nodes: [bodyEl] });
+      }
+
+      document.getElementById("attachModal").classList.remove("hidden");
+    }
+
+    function downloadActiveAttachment() {
+      const att = state.activeAttachment;
+      if (!att) return;
+      const linked = findLinkedFile(att);
+      if (linked) {
+        const url = URL.createObjectURL(linked);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = att.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`${att.name} 다운로드를 시작했습니다.`);
+      } else if (att.preview) {
+        const blob = new Blob([att.preview], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${att.name}.preview.txt`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast("샘플 미리보기 텍스트를 저장했습니다.");
+      } else if (state.drive.token && state.drive.attachFileMap.size > 0) {
+        const fid = state.drive.attachFileMap.get((att.rel_path || "").toLowerCase()) || state.drive.attachFileMap.get((att.name || "").toLowerCase());
+        if (fid) {
+          showToast(`Drive에서 ${att.name} 내려받는 중...`);
+          driveFetchBlob(fid).then(blob => {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = att.name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }).catch(() => showToast("Drive 첨부파일 다운로드에 실패했습니다."));
+        } else {
+          showToast("Drive 첨부 폴더에서 파일을 찾지 못했습니다.");
+        }
+      } else {
+        showToast("원본 파일이 연결되어 있지 않습니다. Drive 연결 또는 '첨부 연결'을 해주세요.");
+      }
+    }
+
+    function toggleStar(id) {
+      if (state.stars.has(id)) state.stars.delete(id);
+      else state.stars.add(id);
+      saveStars();
+      renderSidebar();
+      renderList();
+      renderDetail();
+    }
+
+    function openDetailMobile() {
+      if (window.innerWidth < 768) {
+        document.getElementById("detailPane").classList.remove("hidden");
+        document.getElementById("detailPane").classList.add("flex");
+      }
+    }
+
+    function closeDetailMobile() {
+      document.getElementById("detailPane").classList.add("hidden");
+      document.getElementById("detailPane").classList.remove("flex");
+    }
+
+    function setSidebarOpen(open) {
+      const sb = document.getElementById("sidebar");
+      const bd = document.getElementById("sidebarBackdrop");
+      if (open) {
+        sb.classList.remove("-translate-x-full");
+        bd.classList.remove("hidden");
+      } else {
+        sb.classList.add("-translate-x-full");
+        bd.classList.add("hidden");
+      }
+    }
+
+    function renderAll() {
+      populateSenderFilter();
+      renderSidebar();
+      renderList();
+      renderDetail();
+    }
+
+    function handleIndexUploads(fileList) {
+      const files = [...(fileList || [])];
+      if (!files.length) return;
+      let loaded = 0;
+      let totalMsgs = 0;
+      const promises = files.map(file => new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result));
+            if (parsed && Array.isArray(parsed.messages)) {
+              if (state.isSample) {
+                state.archives = [];
+                state.selectedArchiveIds.clear();
+                state.isSample = false;
+              }
+              const arc = normalizeArchiveObj({ ...parsed, archive_name: parsed.archive_name || file.name }, `local-${file.name}-${Date.now()}`);
+              const existingIdx = state.archives.findIndex(a => a.archive_name === arc.archive_name);
+              if (existingIdx >= 0) state.archives[existingIdx] = arc;
+              else state.archives.push(arc);
+              state.selectedArchiveIds.add(arc.id);
+              loaded++;
+              totalMsgs += arc.messages.length;
+            }
+          } catch (_) {}
+          resolve();
+        };
+        reader.onerror = () => resolve();
+        reader.readAsText(file, "utf-8");
+      }));
+      Promise.all(promises).then(() => {
+        if (loaded === 0) {
+          showToast("올바른 index.json 파일을 찾지 못했습니다.");
+          return;
+        }
+        const items = getActiveMessages();
+        state.selectedId = items[0] ? (items[0]._uid || items[0].id) : null;
+        renderAll();
+        showToast(`${loaded}개 보관함 (총 ${totalMsgs.toLocaleString()}건)을 추가했습니다.`);
+      });
+    }
+
+    function handleIndexUpload(file) {
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          if (!parsed || !Array.isArray(parsed.messages)) {
+            showToast("올바른 index.json 형식이 아닙니다 (messages 배열 필요).");
+            return;
+          }
+          state.archive = parsed;
+          state.isSample = false;
+          state.selectedFolder = "__ALL__";
+          state.sender = "";
+          state.search = "";
+          state.attachOnly = false;
+          document.getElementById("searchInput").value = "";
+          document.getElementById("btnClearSearch").classList.add("hidden");
+          const first = parsed.messages[0];
+          state.selectedId = first ? first.id : null;
+          renderAll();
+          showToast(`${parsed.messages.length.toLocaleString()}개의 메일을 불러왔습니다.`);
+        } catch (err) {
+          showToast("JSON 파일을 읽는 중 오류가 발생했습니다.");
+        }
+      };
+      reader.readAsText(file, "utf-8");
+    }
+
+    function handleAttachUpload(files) {
+      if (!files || !files.length) return;
+      let count = 0;
+      for (const f of files) {
+        state.linkedFiles.set(f.name.toLowerCase(), f);
+        if (f.webkitRelativePath) {
+          state.linkedFiles.set(f.webkitRelativePath.toLowerCase(), f);
+        }
+        count++;
+      }
+      renderSidebar();
+      renderDetail();
+      showToast(`첨부파일 ${count}개를 연결했습니다.`);
+    }
+
+    function initEvents() {
+      // Vessel chip & archive checkbox delegation
+      document.getElementById("sidebar").addEventListener("change", (e) => {
+        const chk = e.target.closest("[data-archive-chk]");
+        if (!chk) return;
+        const id = chk.dataset.archiveChk;
+        if (chk.checked) state.selectedArchiveIds.add(id);
+        else state.selectedArchiveIds.delete(id);
+        const items = getFilteredMessages();
+        if (!items.some(m => (m._uid || m.id) === state.selectedId)) {
+          state.selectedId = items[0] ? (items[0]._uid || items[0].id) : null;
+        }
+        renderAll();
+      });
+
+      document.getElementById("btnToggleAllArchives").addEventListener("click", () => {
+        const target = state.archives.filter(a => !state.selectedVessel || a.vessel === state.selectedVessel);
+        const allChecked = target.length > 0 && target.every(a => state.selectedArchiveIds.has(a.id));
+        target.forEach(a => {
+          if (allChecked) state.selectedArchiveIds.delete(a.id);
+          else state.selectedArchiveIds.add(a.id);
+        });
+        const items = getFilteredMessages();
+        state.selectedId = items[0] ? (items[0]._uid || items[0].id) : null;
+        renderAll();
+      });
+
+      // Sidebar delegation
+      document.getElementById("sidebar").addEventListener("click", (e) => {
+        const vBtn = e.target.closest("[data-vessel]");
+        if (vBtn) {
+          state.selectedVessel = vBtn.dataset.vessel;
+          // Auto-select all archives for the chosen vessel so switching feels instant
+          state.archives.forEach(a => {
+            if (!state.selectedVessel || a.vessel === state.selectedVessel) {
+              state.selectedArchiveIds.add(a.id);
+            }
+          });
+          const items = getFilteredMessages();
+          state.selectedId = items[0] ? (items[0]._uid || items[0].id) : null;
+          renderAll();
+          return;
+        }
+        const btn = e.target.closest("[data-folder]");
+        if (!btn) return;
+        state.selectedFolder = btn.dataset.folder;
+        setSidebarOpen(false);
+        const items = getFilteredMessages();
+        if (!items.some(m => (m._uid || m.id) === state.selectedId)) {
+          state.selectedId = items[0] ? (items[0]._uid || items[0].id) : null;
+        }
+        renderSidebar();
+        renderList();
+        renderDetail();
+      });
+
+      // Message list delegation
+      document.getElementById("messageList").addEventListener("click", (e) => {
+        const starBtn = e.target.closest("[data-star-id]");
+        if (starBtn) {
+          e.stopPropagation();
+          toggleStar(starBtn.dataset.starId);
+          return;
+        }
+        const row = e.target.closest("[data-msg-id]");
+        if (!row) return;
+        state.selectedId = row.dataset.msgId;
+        renderList();
+        renderDetail();
+        openDetailMobile();
+      });
+
+      // Search
+      const searchInput = document.getElementById("searchInput");
+      const btnClear = document.getElementById("btnClearSearch");
+      searchInput.addEventListener("input", () => {
+        state.search = searchInput.value;
+        btnClear.classList.toggle("hidden", !state.search);
+        renderList();
+        renderDetail();
+      });
+      btnClear.addEventListener("click", () => {
+        searchInput.value = "";
+        state.search = "";
+        btnClear.classList.add("hidden");
+        renderList();
+        renderDetail();
+        searchInput.focus();
+      });
+
+      document.getElementById("senderFilter").addEventListener("change", (e) => {
+        state.sender = e.target.value;
+        renderList();
+      });
+
+      document.getElementById("sortSelect").addEventListener("change", (e) => {
+        state.sort = e.target.value;
+        renderList();
+      });
+
+      document.getElementById("btnToggleAttachOnly").addEventListener("click", (e) => {
+        state.attachOnly = !state.attachOnly;
+        const btn = e.currentTarget;
+        btn.setAttribute("aria-pressed", String(state.attachOnly));
+        btn.classList.toggle("bg-navy-900", state.attachOnly);
+        btn.classList.toggle("text-white", state.attachOnly);
+        btn.classList.toggle("dark:bg-sky-600", state.attachOnly);
+        renderList();
+      });
+
+      document.getElementById("filterActiveTag").addEventListener("click", () => {
+        state.search = "";
+        state.sender = "";
+        state.attachOnly = false;
+        searchInput.value = "";
+        btnClear.classList.add("hidden");
+        document.getElementById("senderFilter").value = "";
+        const btn = document.getElementById("btnToggleAttachOnly");
+        btn.setAttribute("aria-pressed", "false");
+        btn.classList.remove("bg-navy-900", "text-white", "dark:bg-sky-600");
+        renderList();
+        renderDetail();
+      });
+
+      // Mobile navigation
+      document.getElementById("btnMobileMenu").addEventListener("click", () => setSidebarOpen(true));
+      document.getElementById("btnCloseSidebar").addEventListener("click", () => setSidebarOpen(false));
+      document.getElementById("sidebarBackdrop").addEventListener("click", () => setSidebarOpen(false));
+      document.getElementById("btnBackToList").addEventListener("click", closeDetailMobile);
+      document.getElementById("btnMobileStar").addEventListener("click", () => {
+        if (state.selectedId) toggleStar(state.selectedId);
+      });
+
+      // Import & attachments
+      document.getElementById("btnImportJson").addEventListener("click", () => document.getElementById("inputIndexFile").click());
+      document.getElementById("inputIndexFile").addEventListener("change", (e) => {
+        handleIndexUploads(e.target.files);
+        e.target.value = "";
+      });
+      document.getElementById("btnLoadAttachments").addEventListener("click", () => document.getElementById("inputAttachFiles").click());
+      document.getElementById("btnMobileAttachBtn").addEventListener("click", () => {
+        setSidebarOpen(false);
+        document.getElementById("inputAttachFiles").click();
+      });
+      document.getElementById("inputAttachFiles").addEventListener("change", (e) => {
+        handleAttachUpload(e.target.files);
+        e.target.value = "";
+      });
+
+      // Theme & Modals
+      document.getElementById("btnTheme").addEventListener("click", toggleTheme);
+      document.getElementById("btnGuide").addEventListener("click", () => document.getElementById("guideModal").classList.remove("hidden"));
+      document.getElementById("btnCloseGuide").addEventListener("click", () => document.getElementById("guideModal").classList.add("hidden"));
+      document.getElementById("btnGuideOk").addEventListener("click", () => document.getElementById("guideModal").classList.add("hidden"));
+      document.getElementById("btnResetSample").addEventListener("click", () => {
+        state.archives = SAMPLE_ARCHIVES_MULTI.map(a => normalizeArchiveObj(a, a.id));
+        state.selectedArchiveIds = new Set(state.archives.map(a => a.id));
+        state.selectedVessel = "";
+        state.archive = SAMPLE_ARCHIVE;
+        state.isSample = true;
+        state.selectedFolder = "__ALL__";
+        const first = getActiveMessages()[0];
+        state.selectedId = first ? (first._uid || first.id) : null;
+        renderAll();
+        document.getElementById("guideModal").classList.add("hidden");
+        showToast("샘플 데이터로 복원했습니다.");
+      });
+
+      document.getElementById("btnCloseAttachModal").addEventListener("click", () => document.getElementById("attachModal").classList.add("hidden"));
+      document.getElementById("btnAttachClose2").addEventListener("click", () => document.getElementById("attachModal").classList.add("hidden"));
+      document.getElementById("btnAttachDownload").addEventListener("click", downloadActiveAttachment);
+
+      // Resize guard
+      window.addEventListener("resize", () => {
+        if (window.innerWidth >= 768) {
+          document.getElementById("detailPane").classList.remove("hidden");
+          document.getElementById("detailPane").classList.add("flex");
+          setSidebarOpen(false);
+        }
+      });
+    }
+
+    // ---- Google Drive API v3 Direct Integration ----
+    function updateDriveStatusUI(text, connected = false) {
+      const dot = document.getElementById("driveStatusDot");
+      const label = document.getElementById("driveStatusText");
+      const dis = document.getElementById("btnDriveDisconnect");
+      const btnLabel = document.getElementById("driveBtnLabel");
+      if (label) label.textContent = text;
+      if (dot) {
+        dot.className = `w-2.5 h-2.5 rounded-full shrink-0 ${connected ? "bg-emerald-500" : "bg-slate-400"}`;
+      }
+      if (dis) dis.classList.toggle("hidden", !connected);
+      if (btnLabel) btnLabel.textContent = connected ? "Drive 연결됨" : "Drive 연결";
+    }
+
+    async function driveFetchJson(url) {
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${state.drive.token}` }
+      });
+      if (!res.ok) throw new Error(`Drive API 오류 (${res.status})`);
+      return res.json();
+    }
+
+    async function driveFetchBlob(fileId) {
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
+        headers: { Authorization: `Bearer ${state.drive.token}` }
+      });
+      if (!res.ok) throw new Error(`파일 다운로드 오류 (${res.status})`);
+      return res.blob();
+    }
+
+    async function scanDriveArchives() {
+      if (!state.drive.token) return;
+      updateDriveStatusUI("보관함 스캔 중...", true);
+      const listEl = document.getElementById("driveArchiveList");
+      const wrap = document.getElementById("driveArchiveListWrap");
+      wrap.classList.remove("hidden");
+      listEl.innerHTML = `<div class="text-xs text-slate-400 py-2">Google Drive에서 index.json 검색 중...</div>`;
+
+      try {
+        const q = encodeURIComponent("name = 'index.json' and trashed = false");
+        const data = await driveFetchJson(
+          `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,parents,modifiedTime,size)&orderBy=modifiedTime desc&pageSize=30`
+        );
+        const files = data.files || [];
+        state.drive.archives = files;
+
+        if (!files.length) {
+          listEl.innerHTML = `<div class="text-xs text-slate-500 py-2">Drive에서 <code>index.json</code> 파일을 찾지 못했습니다. Colab 노트북으로 .pst를 변환한 뒤 다시 새로고침해 주세요.</div>`;
+          updateDriveStatusUI("연결됨 (인덱스 없음)", true);
+          return;
+        }
+
+        // Resolve parent folder names best-effort
+        const parentNames = new Map();
+        await Promise.all(files.map(async (f) => {
+          const pid = f.parents && f.parents[0];
+          if (!pid || parentNames.has(pid)) return;
+          try {
+            const p = await driveFetchJson(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(pid)}?fields=name`);
+            parentNames.set(pid, p.name || pid);
+          } catch (_) {
+            parentNames.set(pid, "폴더");
+          }
+        }));
+
+        listEl.innerHTML = files.map(f => {
+          const pid = f.parents && f.parents[0];
+          const folder = pid ? (parentNames.get(pid) || "폴더") : "내 드라이브";
+          return `
+            <label class="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-emerald-500 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/30 transition flex items-center gap-2.5 cursor-pointer">
+              <input type="checkbox" data-drive-chk-id="${escapeHtml(f.id)}" data-drive-chk-parent="${escapeHtml(pid || "")}" data-drive-chk-name="${escapeHtml(folder)}" checked class="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500" />
+              <div class="min-w-0 flex-1">
+                <div class="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(folder)}</div>
+                <div class="text-[11px] text-slate-400">수정: ${escapeHtml(formatDateFull(f.modifiedTime))} · ${escapeHtml(formatBytes(Number(f.size || 0)))}</div>
+              </div>
+              <button type="button" data-drive-index-id="${escapeHtml(f.id)}" data-drive-parent-id="${escapeHtml(pid || "")}" class="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline shrink-0">단독 열기</button>
+            </label>`;
+        }).join("");
+        document.getElementById("btnDriveLoadSelected").classList.remove("hidden");
+        updateDriveStatusUI(`연결됨 (${files.length}개 보관함 발견)`, true);
+      } catch (err) {
+        listEl.innerHTML = `<div class="text-xs text-rose-500 py-2">${escapeHtml(err.message || "Drive 스캔 실패")}</div>`;
+        updateDriveStatusUI("스캔 오류", false);
+      }
+    }
+
+    async function loadArchiveFromDrive(fileId, parentId) {
+      showToast("Google Drive에서 index.json 불러오는 중...");
+      try {
+        const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
+          headers: { Authorization: `Bearer ${state.drive.token}` }
+        });
+        if (!res.ok) throw new Error(`불러오기 실패 (${res.status})`);
+        const parsed = await res.json();
+        if (!parsed || !Array.isArray(parsed.messages)) {
+          showToast("올바른 index.json 형식이 아닙니다.");
+          return;
+        }
+        const arc = normalizeArchiveObj({ ...parsed, driveParentId: parentId || null }, `drv-${fileId}`);
+        state.archives = [arc];
+        state.selectedArchiveIds = new Set([arc.id]);
+        state.selectedVessel = "";
+        state.archive = parsed;
+        state.isSample = false;
+        state.selectedFolder = "__ALL__";
+        state.sender = "";
+        state.search = "";
+        state.attachOnly = false;
+        state.drive.activeArchiveParentId = parentId || null;
+        state.drive.attachFileMap.clear();
+        const first = getActiveMessages()[0];
+        state.selectedId = first ? (first._uid || first.id) : null;
+        renderAll();
+        document.getElementById("driveModal").classList.add("hidden");
+        showToast(`Drive에서 ${parsed.messages.length.toLocaleString()}개 메일을 불러왔습니다.`);
+
+        // Pre-index attachments folder IDs in background if parentId exists
+        if (parentId) indexDriveAttachmentsFolder(parentId);
+      } catch (err) {
+        showToast(err.message || "Drive 인덱스 불러오기 오류");
+      }
+    }
+
+    async function indexDriveAttachmentsFolder(parentId) {
+      try {
+        const q = encodeURIComponent(`'${parentId}' in parents and name = 'attachments' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
+        const res = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`);
+        const attFolder = (res.files || [])[0];
+        if (!attFolder) return;
+
+        // List msg subfolders inside attachments/
+        const qSub = encodeURIComponent(`'${attFolder.id}' in parents and trashed = false`);
+        const subData = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?q=${qSub}&fields=files(id,name,mimeType)&pageSize=200`);
+        for (const sub of (subData.files || [])) {
+          if (sub.mimeType === "application/vnd.google-apps.folder") {
+            const qF = encodeURIComponent(`'${sub.id}' in parents and trashed = false`);
+            const fData = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?q=${qF}&fields=files(id,name)&pageSize=100`);
+            for (const f of (fData.files || [])) {
+              state.drive.attachFileMap.set(`attachments/${sub.name}/${f.name}`.toLowerCase(), f.id);
+              state.drive.attachFileMap.set(f.name.toLowerCase(), f.id);
+            }
+          }
+        }
+        renderSidebar();
+      } catch (_) {}
+    }
+
+    function startDriveSignIn() {
+      const cid = document.getElementById("driveClientIdInput").value.trim();
+      const folder = document.getElementById("driveFolderInput").value.trim() || "Ship_Mail_Archive";
+      if (!cid) {
+        showToast("Google OAuth Client ID를 먼저 입력해 주세요.");
+        return;
+      }
+      state.drive.clientId = cid;
+      state.drive.folderName = folder;
+      try {
+        localStorage.setItem(STORAGE_KEY_DRIVE_CID, cid);
+        localStorage.setItem(STORAGE_KEY_DRIVE_FOLDER, folder);
+      } catch (_) {}
+
+      if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+        showToast("Google 로그인 모듈을 불러오지 못했습니다. 외부 웹 환경(GitHub Pages 등)에서 열어 주세요.");
+        return;
+      }
+
+      const tokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: cid,
+        scope: "https://www.googleapis.com/auth/drive.readonly",
+        callback: (resp) => {
+          if (resp.error) {
+            showToast(`로그인 실패: ${resp.error}`);
+            updateDriveStatusUI("로그인 취소 또는 실패", false);
+            return;
+          }
+          state.drive.token = resp.access_token;
+          scanDriveArchives();
+        }
+      });
+      state.drive.tokenClient = tokenClient;
+      tokenClient.requestAccessToken({ prompt: "consent" });
+    }
+
+    function initDriveEvents() {
+      const modal = document.getElementById("driveModal");
+      document.getElementById("driveClientIdInput").value = state.drive.clientId;
+      document.getElementById("driveFolderInput").value = state.drive.folderName;
+
+      document.getElementById("btnDriveConnect").addEventListener("click", () => {
+        modal.classList.remove("hidden");
+        lucide.createIcons({ nodes: [modal] });
+      });
+      document.getElementById("btnCloseDriveModal").addEventListener("click", () => modal.classList.add("hidden"));
+      document.getElementById("btnDriveSignIn").addEventListener("click", startDriveSignIn);
+      document.getElementById("btnDriveRefresh").addEventListener("click", scanDriveArchives);
+      document.getElementById("btnDriveDisconnect").addEventListener("click", () => {
+        state.drive.token = null;
+        state.drive.archives = [];
+        state.drive.attachFileMap.clear();
+        document.getElementById("driveArchiveListWrap").classList.add("hidden");
+        updateDriveStatusUI("연결되지 않음", false);
+        showToast("Google Drive 연결을 해제했습니다.");
+      });
+
+      document.getElementById("btnDriveSelectAll").addEventListener("click", () => {
+        const chks = [...document.querySelectorAll("[data-drive-chk-id]")];
+        const allChecked = chks.length > 0 && chks.every(c => c.checked);
+        chks.forEach(c => { c.checked = !allChecked; });
+      });
+
+      document.getElementById("btnDriveLoadSelected").addEventListener("click", async () => {
+        const checked = [...document.querySelectorAll("[data-drive-chk-id]:checked")];
+        if (!checked.length) {
+          showToast("불러올 보관함을 1개 이상 선택해 주세요.");
+          return;
+        }
+        showToast(`Drive에서 ${checked.length}개 보관함 불러오는 중...`);
+        const loaded = [];
+        for (const chk of checked) {
+          try {
+            const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(chk.dataset.driveChkId)}?alt=media`, {
+              headers: { Authorization: `Bearer ${state.drive.token}` }
+            });
+            if (!res.ok) continue;
+            const parsed = await res.json();
+            if (parsed && Array.isArray(parsed.messages)) {
+              const arc = normalizeArchiveObj({
+                ...parsed,
+                archive_name: parsed.archive_name || chk.dataset.driveChkName || "archive.pst",
+                driveParentId: chk.dataset.driveChkParent || null
+              }, `drv-${chk.dataset.driveChkId}`);
+              loaded.push(arc);
+            }
+          } catch (_) {}
+        }
+        if (!loaded.length) {
+          showToast("선택한 보관함을 불러오지 못했습니다.");
+          return;
+        }
+        state.archives = loaded;
+        state.selectedArchiveIds = new Set(loaded.map(a => a.id));
+        state.selectedVessel = "";
+        state.isSample = false;
+        state.selectedFolder = "__ALL__";
+        state.sender = "";
+        state.search = "";
+        state.attachOnly = false;
+        const first = getActiveMessages()[0];
+        state.selectedId = first ? (first._uid || first.id) : null;
+        renderAll();
+        document.getElementById("driveModal").classList.add("hidden");
+        const totalMsg = loaded.reduce((sum, a) => sum + (a.messages || []).length, 0);
+        showToast(`${loaded.length}개 보관함 (총 ${totalMsg.toLocaleString()}건)을 불러왔습니다.`);
+        loaded.forEach(a => { if (a.driveParentId) indexDriveAttachmentsFolder(a.driveParentId); });
+      });
+
+      document.getElementById("driveArchiveList").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-drive-index-id]");
+        if (!btn) return;
+        e.preventDefault();
+        loadArchiveFromDrive(btn.dataset.driveIndexId, btn.dataset.driveParentId);
+      });
+    }
+
+    // ---- NotebookLM Integration ----
+    function getNotebookExportMessages() {
+      const checkedRadio = document.querySelector('input[name="nbScope"]:checked');
+      const scope = checkedRadio ? checkedRadio.value : "filtered";
+      return scope === "checked" ? getActiveMessages() : getFilteredMessages();
+    }
+
+    function buildNotebookMarkdown(messages) {
+      const lines = [];
+      const vessels = [...new Set(messages.map(m => m._vessel || "미분류"))];
+      lines.push(`# 선박 메일 아카이브 (NotebookLM 소스)`);
+      lines.push(``);
+      lines.push(`- 생성일시: ${new Date().toISOString().slice(0, 19).replace("T", " ")} UTC`);
+      lines.push(`- 포함 선박: ${vessels.join(", ") || "-"}`);
+      lines.push(`- 메일 건수: ${messages.length}건`);
+      lines.push(``);
+
+      messages.forEach((m, idx) => {
+        lines.push(`## ${idx + 1}. ${m.subject || "(제목 없음)"}`);
+        lines.push(`- 선박/연도: ${m._vessel || "-"} ${m._year ? "(" + m._year + ")" : ""}`);
+        lines.push(`- 폴더: ${m.folder || "기타"}`);
+        lines.push(`- 날짜: ${formatDateFull(m.date)}`);
+        lines.push(`- 보낸 사람: ${m.from_name || ""} <${m.from_email || ""}>`);
+        lines.push(`- 받는 사람: ${(m.to || []).join(", ") || "-"}`);
+        if (m.cc && m.cc.length) lines.push(`- 참조: ${m.cc.join(", ")}`);
+        if (m.attachments && m.attachments.length) {
+          lines.push(`- 첨부파일: ${m.attachments.map(a => `${a.name} (${formatBytes(a.size)})`).join(", ")}`);
+        }
+        lines.push(``);
+        lines.push((m.body || "(본문 없음)").trim());
+        lines.push(``);
+      });
+      return lines.join("\n");
+    }
+
+    function updateNotebookStats() {
+      const msgs = getNotebookExportMessages();
+      const md = buildNotebookMarkdown(msgs);
+      const kb = Math.max(1, Math.round((new Blob([md]).size) / 1024));
+      const el = document.getElementById("nbExportStats");
+      if (el) el.textContent = `내보낼 대상: ${msgs.length.toLocaleString()}건 (약 ${kb.toLocaleString()} KB)`;
+    }
+
+    function updateNotebookBtnLabel() {
+      const lbl = document.getElementById("btnOpenNotebookLabel");
+      if (lbl) lbl.textContent = state.notebookUrl ? "내 NotebookLM 노트북 열기" : "NotebookLM 열기 (새 노트북 만들기)";
+    }
+
+    function copyTextFallback(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).catch(() => {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        });
+      }
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      return Promise.resolve();
+    }
+
+    function initNotebookEvents() {
+      const modal = document.getElementById("notebookModal");
+      const urlInput = document.getElementById("notebookUrlInput");
+      urlInput.value = state.notebookUrl;
+      updateNotebookBtnLabel();
+
+      document.getElementById("btnNotebookLM").addEventListener("click", () => {
+        updateNotebookStats();
+        modal.classList.remove("hidden");
+        lucide.createIcons({ nodes: [modal] });
+      });
+      document.getElementById("btnCloseNotebookModal").addEventListener("click", () => modal.classList.add("hidden"));
+      document.querySelectorAll('input[name="nbScope"]').forEach(r => {
+        r.addEventListener("change", updateNotebookStats);
+      });
+
+      document.getElementById("btnSaveNotebookUrl").addEventListener("click", () => {
+        const val = urlInput.value.trim();
+        state.notebookUrl = val;
+        try { localStorage.setItem(STORAGE_KEY_NOTEBOOK_URL, val); } catch (_) {}
+        updateNotebookBtnLabel();
+        showToast(val ? "NotebookLM 노트북 주소를 저장했습니다." : "저장된 주소를 비웠습니다.");
+      });
+
+      document.getElementById("btnOpenNotebookUrl").addEventListener("click", () => {
+        const target = state.notebookUrl || urlInput.value.trim() || "https://notebooklm.google.com/";
+        window.open(target, "_blank", "noopener,noreferrer");
+      });
+
+      document.getElementById("btnDownloadNotebookMd").addEventListener("click", () => {
+        const msgs = getNotebookExportMessages();
+        if (!msgs.length) {
+          showToast("내보낼 메일이 없습니다.");
+          return;
+        }
+        const md = buildNotebookMarkdown(msgs);
+        const vesselTag = (state.selectedVessel || "Ship_Mail_Archive").replace(/[^a-zA-Z0-9가-힣_-]+/g, "_");
+        const day = new Date().toISOString().slice(0, 10);
+        const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${vesselTag}_NotebookLM_${day}.md`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`${msgs.length.toLocaleString()}건의 NotebookLM용 .md 파일을 저장했습니다.`);
+      });
+
+      document.getElementById("btnCopyNotebookMd").addEventListener("click", () => {
+        const msgs = getNotebookExportMessages();
+        if (!msgs.length) {
+          showToast("복사할 메일이 없습니다.");
+          return;
+        }
+        const md = buildNotebookMarkdown(msgs);
+        copyTextFallback(md).then(() => {
+          showToast(`${msgs.length.toLocaleString()}건을 클립보드에 복사했습니다. NotebookLM에 붙여넣으세요.`);
+        });
+      });
+    }
+
+    // Boot
+    loadPrefs();
+    const _firstMsg = getActiveMessages()[0]; state.selectedId = _firstMsg ? (_firstMsg._uid || _firstMsg.id) : null;
+    initEvents();
+    initDriveEvents();
+    initNotebookEvents();
+    updateThemeIcon();
+    renderAll();
+  </script>
+</body>
+</html>
