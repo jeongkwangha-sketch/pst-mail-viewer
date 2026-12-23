@@ -1788,12 +1788,42 @@ python3 pst_to_index.py raw_pst/MV_Morning_Catherine_2026.pst ./MV_Morning_Cathe
       return lines.join("\n");
     }
 
+    const NB_MAX_PART_BYTES = 8 * 1024 * 1024; // 8 MB safe limit per NotebookLM source
+
+    function splitMessagesIntoNotebookParts(messages) {
+      if (!messages.length) return [];
+      const enc = new TextEncoder();
+      const parts = [];
+      let cur = [];
+      let curBytes = 0;
+
+      for (const m of messages) {
+        const est = enc.encode(
+          `## ${m.subject || ""}\n- 선박: ${m._vessel || ""}\n- 날짜: ${m.date || ""}\n- 보낸 사람: ${m.from_name || ""} ${m.from_email || ""}\n\n${(m.body || "").trim()}\n\n`
+        ).length + 250;
+        if (cur.length > 0 && curBytes + est > NB_MAX_PART_BYTES) {
+          parts.push(cur);
+          cur = [];
+          curBytes = 0;
+        }
+        cur.push(m);
+        curBytes += est;
+      }
+      if (cur.length) parts.push(cur);
+      return parts;
+    }
+
     function updateNotebookStats() {
       const msgs = getNotebookExportMessages();
       const md = buildNotebookMarkdown(msgs);
-      const kb = Math.max(1, Math.round((new Blob([md]).size) / 1024));
+      const bytes = new Blob([md]).size;
+      const parts = splitMessagesIntoNotebookParts(msgs);
+      const sizeLabel = bytes >= 1024 * 1024
+        ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(bytes / 1024)).toLocaleString()} KB`;
+      const splitNote = parts.length > 1 ? ` · 자동 ${parts.length}개 파일 분할 (8MB 이하)` : "";
       const el = document.getElementById("nbExportStats");
-      if (el) el.textContent = `내보낼 대상: ${msgs.length.toLocaleString()}건 (약 ${kb.toLocaleString()} KB)`;
+      if (el) el.textContent = `내보낼 대상: ${msgs.length.toLocaleString()}건 (약 ${sizeLabel}${splitNote})`;
     }
 
     function updateNotebookBtnLabel() {
@@ -1856,19 +1886,38 @@ python3 pst_to_index.py raw_pst/MV_Morning_Catherine_2026.pst ./MV_Morning_Cathe
           showToast("내보낼 메일이 없습니다.");
           return;
         }
-        const md = buildNotebookMarkdown(msgs);
+        const parts = splitMessagesIntoNotebookParts(msgs);
         const vesselTag = (state.selectedVessel || "Ship_Mail_Archive").replace(/[^a-zA-Z0-9가-힣_-]+/g, "_");
         const day = new Date().toISOString().slice(0, 10);
-        const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${vesselTag}_NotebookLM_${day}.md`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showToast(`${msgs.length.toLocaleString()}건의 NotebookLM용 .md 파일을 저장했습니다.`);
+
+        parts.forEach((partMsgs, i) => {
+          const partNum = i + 1;
+          const headerNote = parts.length > 1
+            ? `<!-- Part ${partNum} of ${parts.length} (${partMsgs.length} messages) -->\n\n`
+            : "";
+          const md = headerNote + buildNotebookMarkdown(partMsgs);
+          const fileName = parts.length > 1
+            ? `${vesselTag}_NotebookLM_${day}_Part${partNum}.md`
+            : `${vesselTag}_NotebookLM_${day}.md`;
+
+          setTimeout(() => {
+            const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+          }, i * 400);
+        });
+
+        if (parts.length > 1) {
+          showToast(`총 ${msgs.length.toLocaleString()}건을 ${parts.length}개 파일(_Part1~${parts.length}.md)로 나눠 저장합니다.`);
+        } else {
+          showToast(`${msgs.length.toLocaleString()}건의 NotebookLM용 .md 파일을 저장했습니다.`);
+        }
       });
 
       document.getElementById("btnCopyNotebookMd").addEventListener("click", () => {
